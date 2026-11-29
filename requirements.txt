@@ -1,0 +1,7 @@
+openwakeword>=0.6.0
+mlx-whisper
+sounddevice
+numpy
+requests
+psutil
+# Neural voice (Kokoro) lives in its own Python 3.12 env: run ./setup_voice.sh

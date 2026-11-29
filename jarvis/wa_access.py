@@ -1,0 +1,309 @@
+"""Send through WhatsApp's named accessibility controls in an authorised process."""
+import ctypes as ct
+import os
+import re
+import subprocess
+import time
+
+P = ct.c_void_p
+CF = ct.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+AX = ct.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+
+
+def function(lib, name, result, *args):
+    fn = getattr(lib, name)
+    fn.restype, fn.argtypes = result, args
+    return fn
+
+
+create_string = function(CF, "CFStringCreateWithCString", P, P, ct.c_char_p, ct.c_uint32)
+cf_hash = function(CF, "CFHash", ct.c_ulong, P)
+equal = function(CF, "CFEqual", ct.c_bool, P, P)
+release = function(CF, "CFRelease", None, P)
+copy_attr = function(AX, "AXUIElementCopyAttributeValue", ct.c_int, P, P, ct.POINTER(P))
+set_attr = function(AX, "AXUIElementSetAttributeValue", ct.c_int, P, P, P)
+press = function(AX, "AXUIElementPerformAction", ct.c_int, P, P)
+create_app = function(AX, "AXUIElementCreateApplication", P, ct.c_int)
+count = function(CF, "CFArrayGetCount", ct.c_long, P)
+item = function(CF, "CFArrayGetValueAtIndex", P, P, ct.c_long)
+type_id = function(CF, "CFGetTypeID", ct.c_ulong, P)
+string_id = function(CF, "CFStringGetTypeID", ct.c_ulong)()
+read_string = function(CF, "CFStringGetCString", ct.c_bool, P, P, ct.c_long, ct.c_uint32)
+attributes = {n: create_string(None, n.encode(), 0x08000100) for n in (
+    "AXRole", "AXDescription", "AXValue", "AXChildren", "AXPress", "AXFocused", "AXTitle", "AXMenuBar", "AXEnabled", "AXIdentifier", "AXWindows", "AXExtrasMenuBar", "AXParent", "AXFocusedUIElement", "AXSubrole",
+)}
+
+
+def clean(s):
+    return " ".join("".join(c for c in s if c not in "\u200e\u200f").split())
+
+
+class Tree:
+    def __init__(self, pid):
+        self.app = create_app(pid)
+        self.owned = [self.app]
+
+    def attr(self, element, name):
+        result = P()
+        if copy_attr(element, attributes[name], ct.byref(result)) == 0 and result.value:
+            self.owned.append(result.value)
+            return result.value
+
+    def text(self, element, key):
+        value = self.attr(element, key)
+        buf = ct.create_string_buffer(32768)
+        if value and type_id(value) == string_id and read_string(value, buf, len(buf), 0x08000100):
+            return clean(buf.value.decode())
+        return ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for value in reversed(self.owned):
+            release(value)
+
+    def children(self, element):
+        children = self.attr(element, "AXChildren")
+        return [item(children, i) for i in range(count(children))] if children else []
+
+    def elements(self):
+        nodes = [self.app]
+        seen = {}
+        for element in nodes:
+            bucket = seen.setdefault(cf_hash(element), [])
+            if any(equal(element, other) for other in bucket):
+                continue
+            bucket.append(element)
+            yield element
+            if element == self.app:
+                windows = self.attr(element, "AXWindows")
+                if windows:
+                    nodes.extend(item(windows, i) for i in range(count(windows)))
+                extras = self.attr(element, "AXExtrasMenuBar")
+                if extras:
+                    nodes.append(extras)
+            nodes.extend(self.children(element)[:max(0, 3500 - len(nodes))])
+
+
+def _message(value, contact):
+    # WhatsApp AX values include the direction, timestamp and send status.
+    match = re.fullmatch(
+        r"(?:(?:Your )?message, )?(.+), (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, "
+        r"(Sent to|Received from) " + re.escape(contact) + r"(?:, (?:Sent|Delivered|Read|Red|Disappearing message))*\.?",
+        value, re.I,
+    )
+    if match:
+        direction = "you" if match[2].lower() == "sent to" else "them"
+        return direction + ": " + match[1]
+    return ""
+
+
+def _outgoing_description(description, contact, body):
+    return bool(re.fullmatch(
+        r"(?:Replying to .*?\. )?Your message, " + re.escape(body)
+        + r", (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, Sent to "
+        + re.escape(contact)
+        + r"(?:(?:, (?:Sent|Delivered|Read|Red|Disappearing message))*)(?:\. Quoted message.*|\.?)",
+        description,
+        re.I,
+    ))
+
+
+def preview(contact):
+    pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
+    matches = set()
+    with Tree(pid) as tree:
+        for el in tree.elements():
+            if tree.text(el, "AXRole") not in ("AXStaticText", "AXButton"):
+                continue
+            if tree.text(el, "AXDescription").casefold() == contact.casefold():
+                entry = _message(tree.text(el, "AXValue"), contact)
+                if entry:
+                    matches.add(entry)
+    return matches.pop() if len(matches) == 1 else ""
+
+
+_idle = function(AX, "CGEventSourceSecondsSinceLastEventType", ct.c_double, ct.c_int, ct.c_uint32)
+
+
+def owner_returned(start):
+    idle = _idle(1, 0xffffffff)  # HID system state, all hardware input events
+    return not (idle >= time.monotonic() - start)
+
+
+def _write_field(tree, field, pid, text, post, *, replace=False):
+    """AX first. Fall back only on an identified, app-local focused input."""
+    value = create_string(None, text.encode(), 0x08000100)
+    if not value:
+        return False
+    try:
+        if set_attr(field, attributes["AXValue"], value) == 0:
+            return True  # Caller verifies the value before submitting.
+    finally:
+        release(value)
+    if any(c in text for c in "\r\n\t"):
+        return False  # Multiline input must use AXValue to avoid an accidental submit.
+    focused = tree.attr(tree.app, "AXFocusedUIElement")
+    if not focused or not equal(focused, field):
+        return False
+    if replace:
+        post(pid, 0, True)
+    # Bound each event's UTF-16 payload and keep surrogate pairs together.
+    for i in range(0, len(text), 10):
+        post(pid, 0, text=text[i:i+10])
+    return True
+
+
+def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None):
+    pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
+    deadline = time.monotonic() + 15
+    def cancelled():
+        return started is not None and owner_returned(started)
+
+    if cancelled():
+        return "owner returned"
+    if incoming and not body and incoming_previews(unread=True, target=contact).get(contact) != incoming:
+        return "message changed"
+
+    opened = written = submitted = searched = False
+    search_shortcut = backed_out = False
+    before_send = 0
+    saw_window = False
+    body_clean = clean(body)
+    marker = "messages in chat with " + contact.casefold()
+    while time.monotonic() < deadline:
+        with Tree(pid) as tree:
+            rows, fields, buttons, searches, back_buttons = [], [], [], [], []
+            correct = confirmed = window = False
+            outgoing = 0
+            for el in tree.elements():
+                role = tree.text(el, "AXRole")
+                if role == "AXSheet" and linked_number and not body:
+                    children = tree.children(el)
+                    rejected = any(
+                        "isn't on whatsapp" in tree.text(child, "AXValue").casefold()
+                        and re.sub(r"\D", "", tree.text(child, "AXValue")) == linked_number
+                        for child in children
+                    )
+                    if rejected:
+                        ok = [child for child in children if tree.text(child, "AXTitle") == "OK"]
+                        if len(ok) == 1 and press(ok[0], attributes["AXPress"]) == 0:
+                            return "number not registered"
+                        return "number alert blocked"
+                window |= role == "AXWindow"
+                if role not in ("AXGroup", "AXStaticText", "AXButton", "AXTextArea", "AXTextField"):
+                    continue
+                description = tree.text(el, "AXDescription")
+                desc = description.casefold()
+                if role == "AXStaticText" and body:
+                    outgoing += _outgoing_description(description, contact, body_clean)
+                correct |= role == "AXGroup" and desc in (marker, "messages in group " + contact.casefold(), "messages in group chat " + contact.casefold())
+                if role == "AXTextField" and ("search" in desc or tree.text(el, "AXSubrole") == "AXSearchField" or "search" in tree.text(el, "AXTitle").lower()):
+                    searches.append(el)
+                identifier = tree.text(el, "AXIdentifier")
+                if identifier == "TokenizedSearchBar_TextView":
+                    if role in ("AXTextField", "AXTextArea", "AXStaticText") and el not in searches:
+                        searches.append(el)
+                if role == "AXButton" and identifier == "BackButton":
+                    back_buttons.append(el)
+                if role == "AXTextArea" and identifier in ("", "ChatBar_ComposerTextView"):
+                    fields.append(el)
+                if role == "AXButton" and (identifier == "ChatBar_SendButton" or desc in ("send", "send message")):
+                    buttons.append(el)
+                row_name = re.sub(r"[, ]+\d+ unread(?: messages?)?\.?$", "", desc) if role == "AXButton" else desc
+                if role in ("AXStaticText", "AXButton") and row_name == contact.casefold():
+                    value = tree.text(el, "AXValue")
+                    if role == "AXButton" and not any(equal(el, row) for row in rows):
+                        rows.append(el)
+                    confirmed |= _message(value, contact) == "you: " + clean(body)
+            saw_window |= window
+            if cancelled():
+                return "owner returned"
+            if correct and incoming and body and not submitted:
+                if preview(contact) != "them: " + incoming[0] or cancelled():
+                    return "message changed"
+            if correct and not body and len(fields) == 1:
+                return "ready"
+            if not linked_number and not correct and len(rows) > 1:
+                return "ambiguous chat"
+            if window and not linked_number and not correct and not opened and not rows and not searched:
+                if len(searches) == 1:
+                    if not _write_field(tree, searches[0], pid, contact, post, replace=True):
+                        return "search unavailable"
+                    searched = True
+                elif len(back_buttons) == 1 and not backed_out:
+                    backed_out = True
+                    press(back_buttons[0], attributes["AXPress"])
+                elif not search_shortcut:
+                    search_shortcut = True
+                    post(pid, 3, True)
+                time.sleep(0.25)
+                continue
+            if submitted and correct and (outgoing + int(confirmed) > before_send) and len(fields) == 1 and not tree.text(fields[0], "AXValue"):
+                if leave and correct and not cancelled():
+                    post(pid, 53)
+                return "sent"
+            if not linked_number and not correct and not opened and len(rows) == 1:
+                opened = press(rows[0], attributes["AXPress"]) == 0
+            elif correct and len(fields) == 1 and not submitted:
+                field = fields[0]
+                current = tree.text(field, "AXValue")
+                if written and current == body_clean:
+                    before_send = outgoing + int(confirmed)
+                    if len(buttons) == 1:
+                        if press(buttons[0], attributes["AXPress"]):
+                            return "unverified"
+                        submitted = True
+                    elif not buttons:
+                        focused = tree.attr(tree.app, "AXFocusedUIElement")
+                        if not focused or not equal(focused, field):
+                            return "composer unavailable"
+                        post(pid, 36)
+                        submitted = True
+                elif not written and not current:
+                    if not _write_field(tree, field, pid, body, post):
+                        return "composer unavailable"
+                    written = True
+                elif current and not written:
+                    return "another draft is open"
+        time.sleep(0.25)
+    if submitted:
+        return "unverified"
+    if written:
+        return "draft could not be sent"
+    return "chat or composer unavailable" if saw_window else "window unavailable"
+
+
+def incoming_previews(*, unread=False, target=None):
+    """Take a few incoming chat-list previews, excluding outgoing rows."""
+    result = {}
+    pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
+    with Tree(pid) as tree:
+        for el in tree.elements():
+            if tree.text(el, "AXRole") != "AXButton":
+                continue
+            name = tree.text(el, "AXDescription")
+            value = tree.text(el, "AXValue")
+            if not name or not value or value.casefold().startswith(("your ", "you:", "draft:")):
+                continue
+            if unread:
+                badge = re.fullmatch(r"(.+?)[, ]+([1-9]\d*) unread(?: messages?)?\.?", name, re.I)
+                if not badge:
+                    continue
+                label = badge[1].strip(" ,")
+                if target and target.casefold() != label.casefold():
+                    continue
+                entry = _message(value, label)
+                if entry.startswith("them: ") and len(entry[6:]) <= 600:
+                    key = target or label
+                    if key in result and target:
+                        return {}
+                    result[key] = [entry[6:], value]
+                continue
+            found = re.fullmatch(r"(.+), (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, Received from ([^,]+)", value, re.I)
+            if found:
+                result.setdefault(name, found[1][:170])
+            if target is None and len(result) >= 4:
+                break
+    return result

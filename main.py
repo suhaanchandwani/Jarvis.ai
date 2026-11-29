@@ -1,0 +1,357 @@
+"""Always-listening local voice assistant: wake word / hotkey / typed -> STT -> Ollama(tools) -> TTS."""
+import os
+import signal
+import sys
+import threading
+
+import numpy as np
+
+os.environ["MallocStackLogging"] = "0"
+os.environ["PYTHONUNBUFFERED"] = "1"
+os.environ.setdefault("OLLAMA_FLASH_ATTENTION", "1")
+
+
+def _one_instance():
+    """A second launch must exit. Two copies both grab the mic and fight over Music."""
+    import fcntl
+    folder = os.path.expanduser("~/Library/Application Support/Jarvis")
+    os.makedirs(folder, exist_ok=True)
+    fh = open(os.path.join(folder, "instance.lock"), "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Jarvis is already running.")
+        os._exit(0)
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    globals()["_instance_lock"] = fh
+
+
+_one_instance()
+
+from jarvis import audio, config, eggs, images, intent, timer as timers, ui as ui_mod, vocab
+from jarvis.brain import Brain
+from jarvis import phone as phone_mod
+from jarvis.stt import transcribe, transcribe_barge, warmup
+from jarvis.tts import Speaker, clean_text
+from jarvis.wakeword import WakeWordDetector
+
+stop = threading.Event()
+
+
+class _QuietStderr:
+    """Hide harmless macOS malloc warnings from afplay/say child processes."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, data):
+        if data and "MallocStackLogging" in data:
+            return len(data)
+        return self._stream.write(data)
+
+    def flush(self):
+        return self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+sys.stderr = _QuietStderr(sys.stderr)
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
+
+
+def _die(signum=None, frame=None):
+    # Never print or allocate here — a blocked stdout lock is why Ctrl+C appeared dead.
+    os._exit(1)
+
+
+def _call(fn, *args):
+    """Run blocking work off the main thread so Ctrl+C can always kill us."""
+    box = {}
+
+    def worker():
+        try:
+            box["r"] = fn(*args)
+        except Exception as e:
+            box["e"] = e
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    while t.is_alive():
+        if stop.is_set():
+            os._exit(1)
+        t.join(0.12)
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
+class _AnyEvent:
+    """Event-like: set when any of the underlying events is set."""
+
+    def __init__(self, *events):
+        self._events = events
+
+    def is_set(self):
+        return any(e.is_set() for e in self._events)
+
+
+class Jarvis:
+    def __init__(self):
+        self.ui = ui_mod.make(stop)
+        self.speaker = Speaker()
+        self.ui.on_quit = lambda: self.speaker.announce("Jarvis terminated.")
+        self.ui.cancel_hooks.append(self.speaker.interrupt)
+        self.ui.start()
+        self.wake = WakeWordDetector()
+        self.brain = Brain()
+        self.mic = audio.Mic(stop)
+        self.abort = _AnyEvent(stop, self.ui.cancel)
+        timers.attach(emit=self.ui.emit)
+        eggs.attach(emit=self.ui.emit)
+        from jarvis.desk import attach as desk_attach
+        desk_attach(emit=self.ui.emit)
+        images.attach(emit=self.ui.emit)
+
+    # ---- one interaction ------------------------------------------------
+    def think(self, text: str) -> str:
+        text = vocab.correct(text or "")
+        self.ui.state("thinking")
+        try:
+            return _call(self.brain.respond, text)
+        except Exception as e:
+            return f"Sorry, I couldn't reach my brain. {e}"
+        finally:
+            self.ui.emit_focus()
+
+    def deliver(self, reply: str, source: str):
+        reply = clean_text(reply) or "Ok."
+        print(f"Jarvis: {reply}")
+        self.ui.emit(type="reply", text=reply, final=True)
+        if self.ui.cancel.is_set():
+            self.ui.state("idle")
+            self.ui.emit(type="done", source=source)
+            return
+        # Kokoro plays on its own stream, so the mic can stay open and hear "stop".
+        heard = threading.Event()
+        done = threading.Event()
+        kokoro = self.speaker.backend.startswith("kokoro")
+        briefing = reply.startswith("Daily briefing.")
+        # Prevent the mic from treating the briefing's own audio as a stop command.
+        # Leave the stream open so it does not need to reacquire its device afterward.
+        barge = kokoro and not briefing and self.mic.stream is not None
+        paused_mic = not kokoro and not briefing and self.mic.stream is not None
+        if barge:
+            threading.Thread(
+                target=self._while_speaking, args=(heard, done), daemon=True,
+            ).start()
+        elif paused_mic:
+            self.mic.pause()
+        try:
+            self.speaker.speak(
+                reply, _AnyEvent(self.abort, heard),
+                on_start=lambda: self.ui.state("speaking"),
+            )
+        finally:
+            done.set()
+            if heard.is_set():
+                print("Stopped.")
+            self.ui.state("idle")
+            self.ui.emit(type="done", source=source)
+            self.wake.reset()
+            if paused_mic:
+                self.mic.resume()
+            else:
+                self.mic.flush()
+
+    def _while_speaking(self, heard, done):
+        """Cut speech off when the user says stop. Ignores the speaker echo."""
+        buf, loud, quiet = [], 0.0, 0.0
+        floor = None
+        chunk_s = config.CHUNK / config.SAMPLE_RATE
+        while not done.is_set() and not heard.is_set() and not stop.is_set():
+            data = self.mic.read_chunk(0.12)
+            if data is None:
+                continue
+            rms = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
+            if floor is None:
+                floor = max(rms, 80.0)
+            if rms > max(config.SILENCE_RMS * 1.4, floor * 2.4):
+                buf.append(data)
+                loud += chunk_s
+                quiet = 0.0
+                if loud > 1.7:  # continuous echo, not a one-word command
+                    buf, loud = [], 0.0
+                    floor = max(floor, rms * 0.85)
+            elif buf:
+                quiet += chunk_s
+                buf.append(data)
+                if quiet >= 0.32 and loud >= 0.26:
+                    clip = np.concatenate(buf)
+                    buf, loud, quiet = [], 0.0, 0.0
+                    try:
+                        said = transcribe_barge(clip)
+                    except Exception:
+                        said = ""
+                    if intent.is_stop(said):
+                        print(f"You: {said}")
+                        heard.set()
+                        self.speaker.interrupt()
+                        return
+            else:
+                floor = 0.9 * floor + 0.1 * min(rms, floor * 1.5)
+
+    def from_audio(self, uttered, source: str):
+        self.ui.state("transcribing")
+        if self.ui.cancel.is_set() or uttered.size == 0:
+            self.ui.state("idle")
+            self.ui.emit(type="done", source=source)
+            return
+        text = _call(transcribe, uttered)
+        print(f"You: {text}")
+        if not text:
+            self.ui.emit(type="user", text="")
+            self.deliver("Sorry, I didn't catch that.", source)
+            return
+        self.ui.emit(type="user", text=text)
+        self.deliver(self.think(text), source)
+
+    def on_wake(self):
+        print("Wake word detected. Speak now...")
+        self.ui.cancel.clear()
+        self.ui.emit(type="show", focus=False)
+        self.ui.state("listening")
+        preroll = self.mic.take_preroll()
+        uttered = self.mic.record_utterance(
+            preroll=preroll[-8:], on_level=self.ui.level, cancel=self.ui.cancel,
+        )
+        self.from_audio(uttered, "voice")
+
+    def on_ptt(self):
+        print("Push-to-talk...")
+        self.ui.cancel.clear()
+        self.ui.state("listening")
+        uttered = self.mic.record_while(self.ui.ptt_down, on_level=self.ui.level)
+        self.from_audio(uttered, "ptt")
+
+    def on_phone(self, text: str) -> str:
+        """Answer a phone without speaking into the room."""
+        print(f"You (phone): {text}")
+        self.ui.cancel.clear()
+        self.ui.emit(type="user", text=text)
+        reply = clean_text(self.think(text)) or "Ok."
+        print(f"Jarvis: {reply}")
+        self.ui.emit(type="reply", text=reply, final=True)
+        self.ui.state("idle")
+        self.ui.emit(type="done", source="phone")
+        return reply
+
+    def on_typed(self, text: str):
+        print(f"You (typed): {text}")
+        self.ui.cancel.clear()
+        self.ui.emit(type="user", text=text)
+        self.deliver(self.think(text), "typed")
+
+    def on_screen(self, text: str):
+        self.brain.set_screen(text)
+        self.ui.cancel.clear()
+        self.ui.emit(type="user", text="Looking at the screen")
+        if not (text or "").strip():
+            self.deliver(
+                "I can't read this screen. Allow Screen Recording for Jarvis in System Settings.",
+                "typed",
+            )
+            return
+        app = ""
+        for line in text.splitlines()[:3]:
+            if line.startswith("App: "):
+                app = line[5:].strip()
+                break
+        if app:
+            self.deliver(f"I can see {app}. What would you like to know?", "typed")
+        else:
+            self.deliver("I have the screen. What would you like to know?", "typed")
+
+    # ---- loop -----------------------------------------------------------
+    def run(self):
+        threading.Thread(target=self.brain.warmup, daemon=True).start()
+        _call(warmup)
+        hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
+        print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
+        mic_ready = threading.Event()
+        mic_starting = threading.Lock()
+
+        def start_microphone(allow_prompt=False):
+            if mic_ready.is_set() or not mic_starting.acquire(blocking=False):
+                return
+            try:
+                self.mic.start(allow_prompt=allow_prompt)
+                mic_ready.set()
+            except Exception as exc:
+                print(f"Microphone unavailable ({exc}). Typed commands still work.")
+                if allow_prompt:
+                    self.ui.emit(type="show", focus=True)
+                    self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
+            finally:
+                mic_starting.release()
+
+        if audio.microphone_authorization() == 3:
+            threading.Thread(target=start_microphone, daemon=True).start()
+        self.speaker.announce("Jarvis initialised.")
+        self.mic.flush()
+        phone_mod.start()
+        from jarvis.auto_reply import poll as poll_auto_reply
+        try:
+            while not stop.is_set():
+                have_mic = mic_ready.is_set()
+                remote = phone_mod.poll()
+                if remote is not None:
+                    text, box = remote
+                    try:
+                        box.put(self.on_phone(text))
+                    except Exception as exc:
+                        box.put(f"Sorry. {exc}")
+                    continue
+                cmd = self.ui.next_command(timeout=0 if have_mic else 0.25)
+                if cmd is not None:
+                    if cmd["type"] == "ask":
+                        self.on_typed(cmd["text"])
+                    elif cmd["type"] == "screen":
+                        self.on_screen(cmd.get("text") or "")
+                    elif cmd["type"] == "enable_mic" or (cmd["type"] == "ptt" and not have_mic):
+                        threading.Thread(target=start_microphone, args=(True,), daemon=True).start()
+                    elif cmd["type"] == "ptt" and self.ui.ptt_down.is_set():
+                        self.on_ptt()
+                    continue
+                poll_auto_reply()
+                if not have_mic:
+                    continue
+                chunk = self.mic.read_chunk(0.25)
+                if chunk is None:
+                    continue
+                if self.wake.detect(chunk):
+                    self.on_wake()
+        finally:
+            self.ui.close()
+            self.mic.close()
+            print("Bye.")
+
+
+def main():
+    signal.signal(signal.SIGINT, _die)
+    signal.signal(signal.SIGTERM, _die)
+    if os.environ.get("JARVIS_KEYS_SOCK"):
+        from jarvis.key_helper import _hide_dock
+        _hide_dock()
+    print("Loading models...")
+    Jarvis().run()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,243 @@
+"""Text to speech. Kokoro neural voice (via venv-tts server) with `say` as the fallback."""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from . import config
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TTS_PY = os.path.join(_ROOT, "venv-tts", "bin", "python")
+_SERVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tts_server.py")
+_MODELS = os.path.join(_ROOT, "models")
+
+
+def _run(cmd, stop_event=None):
+    env = os.environ.copy()
+    env["MallocStackLogging"] = "0"
+    env["MallocNanoZone"] = "0"
+    p = subprocess.Popen(
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env=env, start_new_session=True, close_fds=True,
+    )
+    while p.poll() is None:
+        if stop_event is not None and stop_event.is_set():
+            p.terminate()
+            try:
+                p.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+            return
+        time.sleep(0.04)
+
+
+def clean_text(text: str) -> str:
+    """Human-readable, speakable text: no markdown, links, URLs, or system noise."""
+    t = (text or "").strip()
+    t = "\n".join(
+        ln for ln in t.splitlines()
+        if "MallocStackLogging" not in ln and "no_footprint" not in ln
+    )
+    t = re.sub(r"<think>.*?</think>", " ", t, flags=re.S | re.I)
+    t = re.sub(r"<think>.*", " ", t, flags=re.S | re.I)
+    t = re.sub(r"\[\[.*?\]\]", "", t)
+    t = re.sub(r"\s*State:\s*\w+\.?", "", t, flags=re.I)
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)          # [text](url) -> text
+    t = re.sub(r"https?://\S+|www\.\S+", "", t)             # bare URLs
+    t = re.sub(r"[*_`#>]+", "", t)                          # markdown remnants
+    t = re.sub(r"\s+([,.;:!?])", r"\1", t)
+    t = re.sub(r"\(\s*\)", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_clean = clean_text
+
+
+class _Kokoro:
+    """Keeps one tts_server.py process alive and talks JSON lines to it."""
+
+    def __init__(self):
+        self.proc = None
+        self.ready = threading.Event()
+        self.failed = False
+        self._lock = threading.Lock()
+        self._next_id = 0
+        self._events = {}  # id -> {"start": Event, "done": Event}
+        self.voice = getattr(config, "KOKORO_VOICE", "bm_fable")
+
+    def available(self) -> bool:
+        return (
+            os.path.isfile(_TTS_PY)
+            and os.path.isfile(os.path.join(_MODELS, getattr(config, "KOKORO_MODEL", "kokoro-v1.0.onnx")))
+            and os.path.isfile(os.path.join(_MODELS, getattr(config, "KOKORO_VOICES", "voices-v1.0.bin")))
+        )
+
+    def start(self):
+        if self.proc is not None or self.failed:
+            return
+        env = os.environ.copy()
+        env["MallocStackLogging"] = "0"
+        env["MallocNanoZone"] = "0"
+        env["PYTHONUNBUFFERED"] = "1"
+        cmd = [
+            _TTS_PY, _SERVER,
+            os.path.join(_MODELS, getattr(config, "KOKORO_MODEL", "kokoro-v1.0.onnx")),
+            os.path.join(_MODELS, getattr(config, "KOKORO_VOICES", "voices-v1.0.bin")),
+            self.voice,
+            str(getattr(config, "KOKORO_SPEED", 1.0)),
+            getattr(config, "KOKORO_LANG", "en-gb"),
+        ]
+        env["JARVIS_PITCH"] = str(getattr(config, "KOKORO_PITCH_SEMITONES", 0))
+        try:
+            self.proc = subprocess.Popen(
+                cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1, close_fds=True,
+            )
+        except Exception:
+            self.failed = True
+            return
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        try:
+            for line in self.proc.stdout:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                ev = msg.get("ev")
+                if ev == "ready":
+                    self.ready.set()
+                elif ev in ("start", "done", "chunk_failed"):
+                    slot = self._events.get(msg.get("id"))
+                    if slot:
+                        slot[ev].set()
+                elif ev == "error":
+                    if not self.ready.is_set():
+                        self.failed = True
+                        self.ready.set()
+                    else:
+                        print(f"Voice: {msg.get('text')}", file=sys.stderr)
+        finally:
+            self.failed = True
+            self.ready.set()
+            for slot in list(self._events.values()):
+                slot["done"].set()
+
+    def _send(self, obj) -> bool:
+        with self._lock:
+            try:
+                self.proc.stdin.write(json.dumps(obj) + "\n")
+                self.proc.stdin.flush()
+                return True
+            except Exception:
+                self.failed = True
+                return False
+
+    def say(self, text: str, stop_event=None, on_start=None, warm_wait=4.0) -> bool:
+        """Blocks until spoken. Returns False if Kokoro could not be used (caller falls back)."""
+        if self.failed:
+            return False
+        if not self.ready.wait(warm_wait) or self.failed:
+            return False
+        with self._lock:
+            self._next_id += 1
+            jid = self._next_id
+            self._events[jid] = {kind: threading.Event() for kind in ("start", "done", "chunk_failed")}
+        slot = self._events[jid]
+        if not self._send({"cmd": "say", "id": jid, "text": text}):
+            self._events.pop(jid, None)
+            return False
+        started = False
+        try:
+            while not slot["done"].wait(0.04):
+                if not started and slot["start"].is_set():
+                    started = True
+                    if on_start:
+                        on_start()
+                if stop_event is not None and stop_event.is_set():
+                    self._send({"cmd": "stop"})
+                    slot["done"].wait(0.5)
+                    break
+                if self.failed:
+                    return started
+            if not started and on_start and slot["start"].is_set():
+                on_start()
+        finally:
+            self._events.pop(jid, None)
+        return not (slot["chunk_failed"].is_set() or self.failed) or slot["start"].is_set()
+
+    def stop(self):
+        if self.proc is not None and not self.failed:
+            self._send({"cmd": "stop"})
+
+
+class Speaker:
+    def __init__(self):
+        self.fallback = getattr(config, "TTS_FALLBACK_VOICE", "Daniel")
+        self.kokoro = _Kokoro()
+        self._interrupt = threading.Event()
+        if getattr(config, "TTS_USE_KOKORO", True) and self.kokoro.available():
+            self.kokoro.start()
+            print(f"Voice: Kokoro {self.kokoro.voice} (neural, local) — warming up; {self.fallback} until ready")
+        else:
+            self.kokoro.failed = True
+            print(f"Voice: {self.fallback} (macOS say). Run setup_voice.sh for the neural voice.")
+
+    @property
+    def backend(self) -> str:
+        if self.kokoro.ready.is_set() and not self.kokoro.failed:
+            return f"kokoro:{self.kokoro.voice}"
+        return f"say:{self.fallback}"
+
+    def interrupt(self):
+        """Stop talking right now (Esc in the overlay, or a new command)."""
+        self._interrupt.set()
+        self.kokoro.stop()
+
+    def _say(self, spoken: str, stop_event):
+        _run(
+            ["say", "-v", self.fallback, "-r", str(int(getattr(config, "TTS_RATE", 220))), spoken],
+            stop_event,
+        )
+
+    def announce(self, line: str):
+        """Speak lifecycle phrases in the configured voice, allowing for a cold start."""
+        print(f"Jarvis: {line}", flush=True)
+        if getattr(config, "TTS_USE_KOKORO", True):
+            if not self.kokoro.say(line, warm_wait=15.0):
+                print("Kokoro unavailable for the Jarvis announcement.", flush=True)
+        else:
+            self._say(line, None)
+
+    def speak(self, text: str, stop_event=None, on_start=None):
+        spoken = _clean(text)
+        if not spoken:
+            return
+        self._interrupt.clear()
+        combined = _Either(stop_event, self._interrupt)
+        # Separate briefing sentences so a synthesis failure falls back only
+        # for the affected sentence and later sections remain queued.
+        segments = re.split(r"(?<=[.!?])\s+", spoken) if spoken.startswith("Daily briefing.") else [spoken]
+        for segment in segments:
+            if combined.is_set():
+                return
+            if not self.kokoro.failed and self.kokoro.say(segment, combined, on_start=on_start):
+                continue
+            if combined.is_set():
+                return
+            if on_start:
+                on_start()
+            self._say(segment, combined)
+
+
+class _Either:
+    """Looks like a threading.Event; set if either underlying event is set."""
+
+    def __init__(self, *events):
+        self._events = [e for e in events if e is not None]
+
+    def is_set(self) -> bool:
+        return any(e.is_set() for e in self._events)
