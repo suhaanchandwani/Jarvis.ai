@@ -2,6 +2,7 @@
 import difflib
 import re
 from . import config
+from .intent import is_next_track
 from .mac import osascript
 
 _NAME_CACHE = None
@@ -71,6 +72,8 @@ def whisper_prompt():
 def correct(text: str) -> str:
     if not text:
         return text
+    if is_next_track(text):
+        return text
     out = text
     for pattern, name in config.LOCAL.get("speech_replacements", []):
         out = re.sub(pattern, name, out, flags=re.I)
@@ -123,6 +126,8 @@ def _collapse_play(text: str) -> str:
 
 def _correct_song(text: str) -> str:
     text = _collapse_play(text)
+    if is_next_track(text):
+        return text
     m = re.match(r"^(play|put on)\s+(?:the song\s+)?(.+)$", text or "", re.I)
     if not m:
         return text

@@ -54,6 +54,18 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" .?!")
 
 
+_NEXT_TRACK = re.compile(
+    r"(?:(?:(?:play|put on|go to|skip to) )?(?:the )?next (?:song|track)"
+    r"|next|skip(?: (?:this |the )?(?:song|track))?)"
+    r"(?: on (?:apple )?music)?",
+    re.I,
+)
+
+
+def is_next_track(text: str) -> bool:
+    return bool(_NEXT_TRACK.fullmatch(_clean(text)))
+
+
 _STOP = re.compile(
     r"^(?:hey[, ]+)?(?:jarvis[, ]+)?"
     r"(?:please[, ]+)?"
@@ -812,7 +824,7 @@ def parse(text: str):
         return "control_music", {"action": "pause"}
     if re.fullmatch(r"(resume|unpause|continue|play it)( the)?( music| song| track)?", low):
         return "control_music", {"action": "resume"}
-    if re.fullmatch(r"(next( song| track)?|skip( (the )?(song|track))?)", low):
+    if _NEXT_TRACK.fullmatch(t):
         return "control_music", {"action": "next"}
     if re.fullmatch(r"(previous|last|go back)( song| track)?", low):
         return "control_music", {"action": "previous"}
