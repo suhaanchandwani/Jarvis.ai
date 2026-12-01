@@ -3,18 +3,37 @@ name: Publish Jarvis version
 on:
   push:
     branches: [main]
-    paths: [VERSION, MARK, .github/workflows/release.yml]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: jarvis-release
+  contents: read
 
 jobs:
+  regressions:
+    name: Check existing features on macOS
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up regression test dependencies
+        run: |
+          python3 -m venv venv
+          venv/bin/python -m pip install requests psutil
+      - name: Run regression and native build checks
+        run: bash scripts/check-release.sh
+
   release:
+    needs: regressions
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: jarvis-release
     steps:
       - name: Publish source release
         env:
