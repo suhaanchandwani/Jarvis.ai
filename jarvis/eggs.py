@@ -36,7 +36,7 @@ _EGGS = (
     (r"meaning of life|answer to life", "Forty two. Same as it was in 2000.", None),
     (r"who(?:'s| is) suhaan", "The one who built me.", None),
     (r"\by2k\b|year 2000|millennium bug", "Still here. The chrome never left.", "disco"),
-    (r"ping(?: me)?$", "Pong.", None),
+    (r"^ping(?: me)?$", "Pong.", None),
     (r"\bthis is fine\b", "The overlay is fine. Everything is fine.", "disco"),
     (r"take me to your (?:leader|creator)", "Suhaan Chandwani. He is already here.", None),
     (r"show me what you got", "Show me what you got.", "glitter"),

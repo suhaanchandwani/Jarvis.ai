@@ -62,8 +62,15 @@ _NEXT_TRACK = re.compile(
 )
 
 
-def is_next_track(text: str) -> bool:
-    return bool(_NEXT_TRACK.fullmatch(_clean(text)))
+_PREVIOUS_TRACK = re.compile(
+    r"(?:(?:play|go to) (?:the )?)?(?:previous|last|go back)(?: song| track)?"
+    r"(?: on (?:apple )?music)?", re.I,
+)
+
+
+def is_track_navigation(text: str) -> bool:
+    command = _clean(text)
+    return bool(_NEXT_TRACK.fullmatch(command) or _PREVIOUS_TRACK.fullmatch(command))
 
 
 _STOP = re.compile(
@@ -803,7 +810,7 @@ def parse(text: str):
         return "control_music", {"action": "resume"}
     if _NEXT_TRACK.fullmatch(t):
         return "control_music", {"action": "next"}
-    if re.fullmatch(r"(previous|last|go back)( song| track)?", low):
+    if _PREVIOUS_TRACK.fullmatch(t):
         return "control_music", {"action": "previous"}
     if re.fullmatch(r"(what('?s| is) (this|playing|the song)|now playing)", low):
         return "control_music", {"action": "now_playing"}
@@ -900,13 +907,14 @@ def messaging_lock(text: str) -> bool:
 
 def handle(text: str):
     cleaned = _clean(text)
-    hit = eggs.match(cleaned)
-    if hit:
-        line, fx = hit
-        eggs.play(fx)
-        return line
     spec = parse(text)
     if spec is None:
+        if not _is_messaging(cleaned):
+            hit = eggs.match(cleaned)
+            if hit:
+                line, fx = hit
+                eggs.play(fx)
+                return line
         return None
     name, args = spec
     if name == "_auto_reply":

@@ -129,7 +129,15 @@ _idle = function(AX, "CGEventSourceSecondsSinceLastEventType", ct.c_double, ct.c
 
 def owner_returned(start):
     idle = _idle(1, 0xffffffff)  # HID system state, all hardware input events
-    return not (idle >= time.monotonic() - start)
+    if idle >= time.monotonic() - start:
+        return False
+    from .mac import osascript
+
+    ok, active = osascript(
+        'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js',
+        timeout=2, language="JavaScript",
+    )
+    return not ok or active.strip().casefold().startswith("net.whatsapp.")
 
 
 def _write_field(tree, field, pid, text, post, *, replace=False):

@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from .mac import osascript, run as mac_run
@@ -105,11 +106,13 @@ on run argv
         launch
         set targetPlaylist to my findList(wantedList)
         if targetPlaylist is missing value then return "NO_PLAYLIST"
+        set trackNames to name of every track of targetPlaylist
+        set trackArtists to artist of every track of targetPlaylist
+        set trackNumbers to track number of every track of targetPlaylist
+        set trackCount to count of trackNames
         set out to ""
-        set i to 0
-        repeat with t in tracks of targetPlaylist
-            set i to i + 1
-            set out to out & i & tab & (name of t as string) & tab & (artist of t as string) & tab & (track number of t as integer) & linefeed
+        repeat with i from 1 to trackCount
+            set out to out & i & tab & (item i of trackNames as string) & tab & (item i of trackArtists as string) & tab & (item i of trackNumbers as integer) & linefeed
         end repeat
         return out
     end tell
@@ -503,37 +506,29 @@ def _score_hit(hit, title: str, artist: str) -> int:
 
 
 def _itunes_songs(term: str):
-    hits = []
-    seen = set()
-    for country in ("gb", "us"):
-        for extra in ({"attribute": "songTerm"}, {}):
-            try:
-                params = {
-                    "term": term,
-                    "media": "music",
-                    "entity": "song",
-                    "limit": 25,
-                    "country": country,
-                }
-                params.update(extra)
-                r = requests.get(
-                    "https://itunes.apple.com/search",
-                    params=params,
-                    timeout=10,
-                )
-                r.raise_for_status()
-                batch = r.json().get("results") or []
-            except Exception:
-                batch = []
-            for h in batch:
-                tid = h.get("trackId")
-                if tid in seen:
-                    continue
-                seen.add(tid)
-                hits.append(h)
-        if hits:
-            return hits
-    return hits
+    def search(country, extra):
+        try:
+            response = requests.get(
+                "https://itunes.apple.com/search",
+                params={"term": term, "media": "music", "entity": "song",
+                        "limit": 25, "country": country, **extra},
+                timeout=(2, 4),
+            )
+            response.raise_for_status()
+            return response.json().get("results") or []
+        except (requests.RequestException, ValueError):
+            return []
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for country in ("gb", "us"):
+            exact = pool.submit(search, country, {"attribute": "songTerm"})
+            broad = pool.submit(search, country, {})
+            hits = {}
+            for hit in exact.result() + broad.result():
+                hits.setdefault(hit.get("trackId"), hit)
+            if hits:
+                return list(hits.values())
+    return []
 
 
 # A catalog song is not a library track. Open the album, start it at track 1,
@@ -849,27 +844,12 @@ def _remember_title(name: str, artist: str = ""):
             _SONG_CACHE.append(combo)
 
 
-def known_titles():
-    if _SONG_CACHE:
-        return list(_SONG_CACHE)
-    for plist in _favourite_names():
-        ok, text = osascript(_LIST_PLAYLIST, args=[plist], timeout=90)
-        if not ok or not text or text == "NO_PLAYLIST":
-            continue
-        for line in text.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                _remember_title(parts[1], parts[2] if len(parts) > 2 else "")
-        break
-    return list(_SONG_CACHE)
-
-
 def closest_title(phrase: str):
     raw = _strip_playlist_ctx(phrase or "")
     if not raw or raw.lower() in {"my songs", "music", "a song"}:
         return None
     title, artist = _split_song_artist(raw)
-    titles = known_titles()
+    titles = list(_SONG_CACHE)
     best, score = None, 89
     for t in titles:
         title_only = re.sub(r"\s+by\s+.+$", "", t, flags=re.I)
@@ -880,7 +860,7 @@ def closest_title(phrase: str):
         s = _track_score(title_only, art, title, artist)
         if s > score:
             best, score = title_only, s
-    return best
+    return f"{best} by {artist}" if best and artist else best
 
 
 def _stop_playback():
@@ -1056,10 +1036,10 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
     return f"I found {who}, but it did not start."
 
 
-def _play_in_favourites(title: str, artist: str) -> str:
+def _play_in_favourites(title: str, artist: str, favourites) -> str:
     if not title:
         return ""
-    for plist in _favourite_names():
+    for plist in favourites:
         said = _play_in_playlist(plist, title, artist, "from your favourite songs")
         if said:
             return said
@@ -1240,8 +1220,8 @@ def _play_search(query: str, kind: str = "song") -> str:
         hit = _play_in_playlist(current, title, artist, suffix)
         if hit:
             return hit
-    if current not in favourites:
-        hit = _play_in_favourites(title, artist)
+    if favourites:
+        hit = _play_in_favourites(title, artist, (name for name in favourites if name != current))
     if hit:
         return hit
     hit = _play_library_search(title, artist)

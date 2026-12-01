@@ -1,0 +1,65 @@
+import unittest
+from unittest.mock import patch
+
+from jarvis import auto_reply, intent, music, vocab, wa_access
+
+
+class CommandTests(unittest.TestCase):
+    def test_sleeping_is_a_message_and_ping_is_an_easter_egg(self):
+        with patch.object(intent, "call_tool", return_value="WhatsApp message sent to Alex.") as call:
+            self.assertEqual(intent.handle("ask Alex if he is sleeping"), "Ok.")
+        self.assertEqual(call.call_args.args[0], "check_whatsapp")
+        self.assertEqual(intent.handle("ping"), "Pong.")
+
+    def test_previous_song_skips_title_correction(self):
+        with patch.object(music, "closest_title", side_effect=AssertionError("title search")):
+            self.assertEqual(vocab.correct("play the previous song"), "play the previous song")
+        self.assertEqual(intent.parse("play the previous song"), ("control_music", {"action": "previous"}))
+
+    def test_cold_title_correction_does_not_query_music(self):
+        with patch.object(music, "_SONG_CACHE", []), patch.object(music, "osascript") as script:
+            self.assertIsNone(music.closest_title("Example"))
+        script.assert_not_called()
+
+
+class FollowUpTests(unittest.TestCase):
+    def test_vague_answer_to_time_question_gets_a_relevant_followup(self):
+        with patch.object(auto_reply.requests, "post") as model:
+            self.assertEqual(
+                auto_reply._draft([("me", "when are you coming back?")], "later"),
+                ("reply", "roughly what time?"),
+            )
+        model.assert_not_called()
+
+    def test_activity_in_another_app_does_not_take_over_whatsapp(self):
+        with patch.object(wa_access, "_idle", return_value=0), \
+             patch("jarvis.mac.osascript", return_value=(True, "com.apple.Music")) as script:
+            self.assertFalse(wa_access.owner_returned(wa_access.time.monotonic() - 1))
+            script.return_value = (True, "net.whatsapp.WhatsApp")
+            self.assertTrue(wa_access.owner_returned(wa_access.time.monotonic() - 1))
+
+    def test_draft_stays_pending_and_continues_after_verified_send(self):
+        session = {"started": 1, "history": [("me", "when are you back?")], "seen": set()}
+        preview = ["later", "token"]
+        with patch.object(auto_reply, "_chats", {"Alex": session}), \
+             patch.object(auto_reply, "_next_poll", 0), \
+             patch.object(auto_reply, "owner_returned", return_value=False), \
+             patch.object(auto_reply, "_unread", return_value=preview), \
+             patch.object(auto_reply, "_answer", return_value=None), \
+             patch.object(auto_reply.threading, "Thread"), \
+             patch("jarvis.routines.focus_active", return_value=False), \
+             patch("jarvis.whatsapp._whatsapp_pid", return_value=42), \
+             patch("jarvis.whatsapp._named_chat", return_value="WhatsApp message sent to Alex.") as send:
+            auto_reply.poll()
+            _, future = session["drafting"]
+            self.assertFalse(future.done())
+            send.assert_not_called()
+            future.set_result(("reply", "roughly what time?"))
+            auto_reply._next_poll = 0
+            auto_reply.poll()
+            send.assert_called_once()
+        self.assertEqual(session["history"][-2:], [("them", "later"), ("me", "roughly what time?")])
+
+
+if __name__ == "__main__":
+    unittest.main()
