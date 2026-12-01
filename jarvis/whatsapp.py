@@ -795,15 +795,18 @@ def check_whatsapp(action: str = "read", contact: str = "", body: str = "", imag
             from .compose import write_message
             from .intent import remember_send
 
-            body = write_message(body, short=True) or body
+            body = write_message(body, short=True)
+            if not body:
+                return "I couldn't turn that into a clear question. Say exactly what you'd like me to send."
             remember_send(contact, body)
         if follow_up:
             from . import auto_reply
             from .messages import _load_saved
             alias = _load_saved().get(contact.casefold(), contact)
-            name = alias if not any(c.isdigit() for c in alias) else contact
+            exact_chat = contact.casefold() in _EXACT_CHATS
+            name = alias if not exact_chat and not any(c.isdigit() for c in alias) else contact
             if not auto_reply.excluded(name):
-                people, _ = _resolve(name)
+                people, _ = ([], None) if exact_chat else _resolve(name)
                 # Spoken names often omit a trailing emoji in the saved display name.
                 def spoken(label):
                     return " ".join(re.findall(r"\w+", label.casefold()))

@@ -241,36 +241,6 @@ def _scrub_body(body: str) -> str:
     return body.strip(" .?!")
 
 
-def _direct_question(body: str) -> str:
-    """Convert a reported question into the sender's words."""
-    body = re.sub(r"^(?:if|whether)\s+", "", body, flags=re.I)
-    body = re.sub(r"\b(?:he|she)['’]s\s+(?=\w+(?:ed|en)\b|left\b|gone\b|been\b)", "you have ", body, flags=re.I)
-    body = re.sub(r"\b(?:he|she)['’]s\b", "you are", body, flags=re.I)
-    replacements = {
-        "his": "your", "her": "your", "their": "your",
-        "he": "you", "she": "you", "they": "you",
-    }
-    body = re.sub(
-        r"\b(?:his|her|their|he|she|they)\b",
-        lambda match: replacements[match[0].lower()], body, flags=re.I,
-    )
-    match = re.fullmatch(
-        r"(?:(why|how|what|when|where)\s+)?(.+?)\s+"
-        r"(is|are|was|were|has|have|can|could|will|would|should|does|do|did)\s+(.+)",
-        body, flags=re.I | re.S,
-    )
-    if match:
-        lead, subject, auxiliary, rest = match.groups()
-        if subject.lower() == "you":
-            auxiliary = {"is": "are", "was": "were", "has": "have", "does": "do"}.get(
-                auxiliary.lower(), auxiliary
-            )
-        body = " ".join(part for part in (lead, auxiliary, subject, rest) if part)
-    else:
-        body = f"Do you know whether {body}"
-    return body[:1].upper() + body[1:] + "?"
-
-
 def _extract_who_body(t: str):
     patterns = [
         r"^ask\s+(?:if|whether)\s+(?P<who>[\w.'-]+)\s+got\s+(?P<body>.+)",
@@ -309,22 +279,19 @@ def _extract_who_body(t: str):
                 break
         raw_body = m.group("body")
         if re.match(r"^ask\s+(?:if|whether)\b", t, re.I):
-            raw_body = "if you have got " + raw_body
+            raw_body = "if you got " + raw_body
+        prefix = t[:m.start("body")]
+        quoted = re.search(r"(?:\b(?:saying|says|to say|and say|that)|:)\s*$", prefix, re.I)
+        asking = re.match(r"ask\b", t, re.I) or re.search(r"\b(?:asking|to ask)\s*$", prefix, re.I)
         body = _scrub_body(raw_body)
-        question = re.match(r"^(?:(?:to )?ask(?:ing)?\s+)?(?:if|whether)\s+", raw_body, re.I)
-        quoted = re.search(r"(?:\b(?:saying|says|to say|and say|that)|:)\s*$", t[:m.start("body")], re.I)
-        if question and not quoted:
-            body = _direct_question(body)
-        if re.match(r"ask\b", t, re.I) or re.search(r"\basking\b", t, re.I):
+        reported = not quoted and bool(re.match(r"(?:if|whether)\b", raw_body, re.I) or (
+            asking and re.match(r"(?:why|how|what|when|where|who)\b", body, re.I)
+        ))
+        if asking and not quoted:
             body = re.sub(r"^to\s+", "", body, flags=re.I).strip()
-        if not quoted and (re.match(r"ask\b", t, re.I) or re.search(r"\b(?:asking|to ask)\s*$", t[:m.start("body")], re.I)):
-            if re.match(r"(?:what|why|how|when|where|who)\b", body, re.I):
-                body = re.sub(r"^(when|where|why|how) (?:he|she)['’]s (\w+ing)\b", r"\1 are you \2", body, flags=re.I)
-                body = re.sub(r"^(when|where|why|how) (?:he|she|they)(?: is| are|'s)? (\w+ing)\b", r"\1 are you \2", body, flags=re.I)
-                body = body[:1].upper() + body[1:].rstrip(" .?!") + "?"
         if who and body and who.lower() not in {"me", "him", "her", "them", "someone"}:
-            return who, body
-    return None, None
+            return who, body, reported
+    return None, None, False
 
 
 _CREATOR = re.compile(
@@ -765,11 +732,14 @@ def parse(text: str):
             t = t[:follow.start()].rstrip(" ,")
         else:
             follow = None
-        who, body = _extract_who_body(t)
+        who, body, reported = _extract_who_body(t)
         apple = wants_apple_messages(t)
         if apple:
             if who and body:
-                return "send_message", {"to": who, "body": body}
+                args = {"to": who, "body": body}
+                if reported:
+                    args["style_question"] = True
+                return "send_message", args
             return None
         # "tell X how to…" without an explicit say/saying body is a write-up, not a quote
         if who and body and re.match(r"how\s+(?:exactly\s+)?to\b", body, re.I):
@@ -779,11 +749,18 @@ def parse(text: str):
                 remember_send(who, body)
                 return "check_whatsapp", {"action": "send", "contact": who, "compose": body}
         if who and body:
-            remember_send(who, body)
+            if reported:
+                # Only the finished question is eligible to retry.
+                remember_send("", "")
+            else:
+                punctuation = re.search(r"[?!]+$", text.strip())
+                if punctuation:
+                    body += punctuation[0]
+                remember_send(who, body)
             args = {"action": "send", "contact": who, "body": body}
             if follow or re.match(r"^ask\s", t, re.I):
                 args["follow_up"] = True
-            if body.endswith("?"):
+            if reported:
                 args["style_question"] = True
             return "check_whatsapp", args
         if who and re.search(r"\b(send|tell|share|forward|pass|attach)\b", low):
@@ -943,6 +920,13 @@ def handle(text: str):
     if name == "desk":
         from . import desk as desk_mod
         desk_mod.note(cleaned)
+    if name == "send_message" and args.pop("style_question", False):
+        from .compose import write_message
+
+        body = write_message(args["body"], short=True)
+        if not body:
+            return "I couldn't turn that into a clear question. Say exactly what you'd like me to send."
+        args["body"] = body
     result = call_tool(name, args)
     if name == "check_whatsapp" and (args or {}).get("action") == "send":
         note_send_result(result)
