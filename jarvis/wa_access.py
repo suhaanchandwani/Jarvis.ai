@@ -157,7 +157,8 @@ def _write_field(tree, field, pid, text, post, *, replace=False):
 
 def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
-    deadline = time.monotonic() + 15
+    start = time.monotonic()
+    deadline = start + 15
     def cancelled():
         return started is not None and owner_returned(started)
 
@@ -168,6 +169,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
 
     opened = written = submitted = searched = False
     search_shortcut = backed_out = False
+    reopened = False
     before_send = 0
     saw_window = False
     body_clean = clean(body)
@@ -220,6 +222,15 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             saw_window |= window
             if cancelled():
                 return "owner returned"
+            # Closing the last window leaves WhatsApp running. Request a
+            # background reopen before searching or writing into any chat.
+            if not saw_window and not reopened and time.monotonic() - start >= 1:
+                reopened = True
+                try:
+                    subprocess.run(["open", "-g", "-a", "WhatsApp"], timeout=4,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass  # The next AX poll determines whether a window appeared.
             if correct and incoming and body and not submitted:
                 if preview(contact) != "them: " + incoming[0] or cancelled():
                     return "message changed"
