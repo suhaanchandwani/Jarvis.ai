@@ -59,12 +59,13 @@ def _split(text: str):
 class Player:
     """Serial playback queue. Items carry a generation; stop() bumps it so stale audio is dropped."""
 
-    def __init__(self, sr: int):
+    def __init__(self, sr: int, device=None):
         self.sr = sr
+        self.device = device
         self.q: "queue.Queue" = queue.Queue()
         self.gen = 0
         self.playing = False
-        self.stream = sd.OutputStream(samplerate=sr, channels=1, dtype="float32", blocksize=1024)
+        self.stream = sd.OutputStream(device=device, samplerate=sr, channels=1, dtype="float32", blocksize=1024)
         self.stream.start()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
@@ -77,14 +78,21 @@ class Player:
             if kind == "audio":
                 self.playing = True
                 i, step = 0, 2048
-                while i < len(payload) and gen == self.gen:
+                samples, job_id = payload
+                while i < len(samples) and gen == self.gen:
                     try:
-                        self.stream.write(payload[i:i + step])
+                        self.stream.write(samples[i:i + step])
                     except Exception:
+                        emit(ev="chunk_failed", id=job_id)
                         break
                     i += step
                 self.playing = False
             elif kind == "done":
+                if self.device is not None:
+                    try:
+                        self.stream.stop()  # Wait for queued samples before hanging up.
+                    except Exception:
+                        emit(ev="chunk_failed", id=payload)
                 emit(ev="done", id=payload)
 
     def stop(self):
@@ -151,7 +159,11 @@ def main():
         emit(ev="error", text=f"kokoro voice '{voice_spec}' failed: {e}")
         return
     sr = 24000
-    player = Player(sr)
+    try:
+        player = Player(sr, sys.argv[6] if len(sys.argv) > 6 else None)
+    except Exception as e:
+        emit(ev="error", text=f"could not open Kokoro output: {e}")
+        return
     try:  # first inference is slow; take the hit now, not on the first reply
         kokoro.create(
             "Ready.", voice=voice, speed=speed, lang=lang,
@@ -185,7 +197,7 @@ def main():
             pcm = _deepen(np.asarray(samples, dtype=np.float32), semitones)
             # tiny tail so sentences do not butt against each other
             pcm = np.concatenate([pcm, np.zeros(int(sr * 0.08), dtype=np.float32)])
-            player.q.put(("audio", gen, pcm))
+            player.q.put(("audio", gen, (pcm, job_id)))
         if player.gen == gen:
             player.q.put(("done", gen, job_id))
 

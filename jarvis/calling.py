@@ -1,11 +1,9 @@
 """Explicit user-initiated WhatsApp voice calls and one-shot spoken alerts."""
 import json
-import re
-import subprocess
 import time
 
-from . import keys, whatsapp
-from .messages import _load_saved
+from . import keys, tts, whatsapp
+from .messages import FAMILY_ALIASES, _load_saved
 from .routines import focus_active
 
 
@@ -19,23 +17,25 @@ def _control(action, contact):
     return "unavailable"
 
 
-# Input name in WhatsApp, output name used by macOS speech.
+# Input name in WhatsApp, output name used by Core Audio.
 _ALERT_ROUTES = (("SokujiVirtualAudio", "SokujiVirtualAudio Output"),
                  ("BlackHole 2ch", "BlackHole 2ch"))
 
 
 def _alert_devices():
-    result = subprocess.run(["/usr/bin/say", "-a", "?"], capture_output=True,
-                            text=True, timeout=5)
-    outputs = {match[1] for match in re.finditer(r"^[ \t]*\d+[ \t]+(.+?)\s*$",
-                                                result.stdout, re.M)}
+    import sounddevice as sd
+
+    outputs = {device["name"] for device in sd.query_devices() if device["max_output_channels"]}
     return [route for route in _ALERT_ROUTES if route[1] in outputs]
 
 
 def place(contact, announcement=""):
     if focus_active():
         return "WhatsApp is paused in focus mode."
-    name = _load_saved().get(contact.casefold(), contact)
+    saved = _load_saved()
+    alias = contact.casefold()
+    family = FAMILY_ALIASES.get(alias, ())
+    name = saved.get(alias) or next((saved[key] for key in family if key in saved), contact)
     if any(ch.isdigit() for ch in name) and name != contact:
         name = contact
     if announcement:
@@ -43,7 +43,8 @@ def place(contact, announcement=""):
         if not routes:
             return "Install the Sokuji virtual microphone driver and reopen WhatsApp to enable spoken alerts."
     ready = whatsapp._named_chat(name, "")
-    if ready == "missing" and name.casefold() not in whatsapp._EXACT_CHATS:
+    use_contact = ready == "missing" or (ready == "ambiguous chat" and family)
+    if use_contact and name.casefold() not in whatsapp._EXACT_CHATS:
         people, _ = whatsapp._resolve(contact)
         exact = [person for person in people if person["name"].casefold() == name.casefold()]
         if len(exact) == 1:
@@ -69,14 +70,17 @@ def place(contact, announcement=""):
             time.sleep(0.15)
         else:
             return "I couldn't confirm the alert microphone."
-        if _control("dial", name) != "pressed":
-            return f"I couldn't verify the voice-call control for {name}."
-        return _announce(name, announcement, mic, output)
+        with tts.kokoro_output(output) as voice:
+            if not voice.ready.wait(15) or voice.failed:
+                return "Kokoro couldn't open the virtual audio output for this alert."
+            if _control("dial", name) != "pressed":
+                return f"I couldn't verify the voice-call control for {name}."
+            return _announce(name, announcement, mic, voice)
     finally:
         _control("restore", [mic, route[len("device "):]])
 
 
-def _announce(name, announcement, mic, output):
+def _announce(name, announcement, mic, voice):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if _control("connected", name) == "connected":
@@ -99,15 +103,22 @@ def _announce(name, announcement, mic, output):
             time.sleep(0.25)
         else:
             return "WhatsApp still shows the microphone muted. The alert wasn't spoken."
-        with subprocess.Popen(["/usr/bin/say", "-a", output, "--",
-                               "This is Jarvis. " + announcement]) as speech:
-            while speech.poll() is None:
-                if _control("connected", name) != "connected":
-                    speech.terminate()
-                    return "The call ended before I could confirm the full alert."
-                time.sleep(0.3)
-            if speech.returncode:
-                return "The call connected, but voice playback failed."
+        next_check = 0.0
+        call_ended = False
+
+        def disconnected():
+            nonlocal next_check, call_ended
+            now = time.monotonic()
+            if now >= next_check:
+                next_check = now + 0.3
+                call_ended = _control("connected", name) != "connected"
+            return call_ended
+
+        spoken = voice.say(tts.clean_text("This is Jarvis. " + announcement), should_stop=disconnected)
+        if call_ended:
+            return "The call ended before I could confirm the full alert."
+        if not spoken:
+            return "The call connected, but Kokoro couldn't finish playing the alert."
         return f"Played your alert into the call with {name}."
     finally:
         _control("end", name)

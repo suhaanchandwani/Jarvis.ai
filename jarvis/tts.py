@@ -1,4 +1,5 @@
 """Text to speech. Kokoro neural voice (via venv-tts server) with `say` as the fallback."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -58,7 +59,8 @@ _clean = clean_text
 class _Kokoro:
     """Keeps one tts_server.py process alive and talks JSON lines to it."""
 
-    def __init__(self):
+    def __init__(self, output_device=None):
+        self.output_device = output_device
         self.proc = None
         self.ready = threading.Event()
         self.failed = False
@@ -89,6 +91,8 @@ class _Kokoro:
             str(getattr(config, "KOKORO_SPEED", 1.0)),
             getattr(config, "KOKORO_LANG", "en-gb"),
         ]
+        if self.output_device is not None:
+            cmd.append(self.output_device)
         env["JARVIS_PITCH"] = str(getattr(config, "KOKORO_PITCH_SEMITONES", 0))
         try:
             self.proc = subprocess.Popen(
@@ -136,7 +140,7 @@ class _Kokoro:
                 self.failed = True
                 return False
 
-    def say(self, text: str, stop_event=None, on_start=None, warm_wait=4.0) -> bool:
+    def say(self, text: str, stop_event=None, on_start=None, warm_wait=4.0, *, should_stop=None) -> bool:
         """Blocks until spoken. Returns False if Kokoro could not be used (caller falls back)."""
         if self.failed:
             return False
@@ -157,21 +161,48 @@ class _Kokoro:
                     started = True
                     if on_start:
                         on_start()
+                if should_stop is not None and should_stop():
+                    self._send({"cmd": "stop"})
+                    slot["done"].wait(0.5)
+                    return False
                 if stop_event is not None and stop_event.is_set():
                     self._send({"cmd": "stop"})
                     slot["done"].wait(0.5)
                     break
                 if self.failed:
-                    return started
+                    return started and self.output_device is None
             if not started and on_start and slot["start"].is_set():
                 on_start()
         finally:
             self._events.pop(jid, None)
+        if self.output_device is not None:
+            return slot["start"].is_set() and not (slot["chunk_failed"].is_set() or self.failed)
         return not (slot["chunk_failed"].is_set() or self.failed) or slot["start"].is_set()
 
     def stop(self):
         if self.proc is not None and not self.failed:
             self._send({"cmd": "stop"})
+
+
+@contextmanager
+def kokoro_output(device):
+    """Keep call audio on its own stream and close it when the alert ends."""
+    voice = _Kokoro(output_device=device)
+    if voice.available():
+        voice.start()
+    if voice.proc is None:
+        voice.failed = True
+        voice.ready.set()
+    try:
+        yield voice
+    finally:
+        if voice.proc is not None:
+            voice._send({"cmd": "quit"})
+            try:
+                voice.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                voice.proc.kill()
+                voice.proc.wait()
 
 
 class Speaker:

@@ -14,11 +14,25 @@ class CallTests(unittest.TestCase):
             self.assertNotEqual((intent.parse(words) or (None,))[0], "_call")
 
     @patch.object(calling, "focus_active", return_value=False)
+    @patch.object(calling, "_load_saved", return_value={"mum": "Mum"})
+    @patch.object(calling.whatsapp, "_named_chat", return_value="ambiguous chat")
+    def test_mom_uses_unique_saved_contact_when_chats_share_name(self, lookup, *_):
+        person = {"name": "Mum"}
+        with patch.object(calling.whatsapp, "_EXACT_CHATS", set()), \
+             patch.object(calling.whatsapp, "_resolve", return_value=([person], "Mum")), \
+             patch.object(calling.whatsapp, "_send_to", return_value="ready") as open_number, \
+             patch.object(calling, "_control", return_value="pressed") as dial:
+            self.assertIn("to Mum", calling.place("Mom"))
+        lookup.assert_called_once_with("Mum", "")
+        open_number.assert_called_once_with("Mum", "", person=person, search_first=False)
+        dial.assert_called_once_with("dial", "Mum")
+
+    @patch.object(calling, "focus_active", return_value=False)
     @patch.object(calling, "_load_saved", return_value={})
     @patch.object(calling.whatsapp, "_named_chat", return_value="ready")
     @patch.object(calling, "_control", return_value="pressed")
     def test_plain_call_only_dials(self, control, *_):
-        with patch.object(calling.subprocess, "Popen") as speech:
+        with patch.object(calling.tts, "kokoro_output") as speech:
             calling.place("Example")
         control.assert_called_once_with("dial", "Example")
         speech.assert_not_called()
@@ -39,27 +53,20 @@ class CallTests(unittest.TestCase):
         with patch.object(calling, "_control", side_effect=[
                 "device Original Mic", "selected", "pressed", "ended", "restored"]) as control, \
              patch.object(calling.time, "monotonic", side_effect=[0, 46]), \
-             patch.object(calling.subprocess, "Popen") as speech:
+             patch.object(calling.tts, "kokoro_output") as speech:
+            speech.return_value.__enter__.return_value.failed = False
             self.assertIn("wasn't spoken", calling.place("Example", "Please come downstairs"))
-        speech.assert_not_called()
+        speech.return_value.__enter__.return_value.say.assert_not_called()
         control.assert_called_with("restore", ["SokujiVirtualAudio", "Original Mic"])
 
     def test_answered_alert_plays_once_into_virtual_device(self):
-        process = Mock(returncode=0)
-        process.poll.return_value = 0
-        with patch.object(calling, "_control", side_effect=["connected", "selected", "ready", "ended"]), \
-             patch.object(calling.subprocess, "Popen") as speak:
-            speak.return_value.__enter__.return_value = process
+        voice = Mock()
+        with patch.object(calling, "_control", side_effect=["connected", "selected", "ready", "ended"]):
             self.assertIn("Played", calling._announce("Example", "Please come downstairs",
-                                                         "SokujiVirtualAudio", "SokujiVirtualAudio Output"))
-            speak.assert_called_once_with(["/usr/bin/say", "-a", "SokujiVirtualAudio Output", "--",
-                                          "This is Jarvis. Please come downstairs"])
-
-    def test_detects_separate_sokuji_playback_endpoint(self):
-        listing = Mock(stdout="  87 Internal Speakers\n  91 SokujiVirtualAudio Output\n  98 BlackHole 2ch\n")
-        with patch.object(calling.subprocess, "run", return_value=listing):
-            self.assertEqual(calling._alert_devices(), [
-                ("SokujiVirtualAudio", "SokujiVirtualAudio Output"), ("BlackHole 2ch", "BlackHole 2ch")])
+                                                      "SokujiVirtualAudio", voice))
+        voice.say.assert_called_once()
+        self.assertEqual(voice.say.call_args.args, ("This is Jarvis. Please come downstairs",))
+        self.assertTrue(callable(voice.say.call_args.kwargs["should_stop"]))
 
     @patch.object(calling, "focus_active", return_value=False)
     @patch.object(calling, "_load_saved", return_value={})
