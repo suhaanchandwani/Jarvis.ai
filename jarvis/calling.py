@@ -1,5 +1,8 @@
 """Explicit user-initiated WhatsApp voice calls and one-shot spoken alerts."""
+from contextlib import contextmanager
 import json
+import os
+import subprocess
 import time
 
 from . import keys, tts, whatsapp
@@ -27,6 +30,17 @@ def _alert_devices():
 
     outputs = {device["name"] for device in sd.query_devices() if device["max_output_channels"]}
     return [route for route in _ALERT_ROUTES if route[1] in outputs]
+
+
+@contextmanager
+def _keep_awake():
+    """Keep the desktop accessible while an explicit spoken alert is in progress."""
+    guard = subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
+    try:
+        yield
+    finally:
+        guard.terminate()
+        guard.wait()
 
 
 def place(contact, announcement=""):
@@ -70,7 +84,7 @@ def place(contact, announcement=""):
             time.sleep(0.15)
         else:
             return "I couldn't confirm the alert microphone."
-        with tts.kokoro_output(output) as voice:
+        with _keep_awake(), tts.kokoro_output(output) as voice:
             if not voice.ready.wait(15) or voice.failed:
                 return "Kokoro couldn't open the virtual audio output for this alert."
             if _control("dial", name) != "pressed":
@@ -83,7 +97,10 @@ def place(contact, announcement=""):
 def _announce(name, announcement, mic, voice):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
-        if _control("connected", name) == "connected":
+        status = _control("connected", name)
+        if status == "locked":
+            return "Your Mac locked during the call. Unlock it and check WhatsApp. The alert wasn't spoken."
+        if status == "connected":
             break
         time.sleep(0.75)
     else:

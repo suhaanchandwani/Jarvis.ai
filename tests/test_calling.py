@@ -98,3 +98,9 @@ class CallTests(unittest.TestCase):
         values["participant", "AXDescription"] = "Example is speaking"
         self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "connected", "mic"))
         self.assertIsNone(wa_access._call_window(tree, "window", "different"))
+
+    def test_mac_lock_while_ringing_reports_cause_and_skips_speech(self):
+        voice = Mock()
+        with patch.object(calling, "_control", return_value="locked"):
+            self.assertIn("Mac locked", calling._announce("Example", "Test", "Mic", voice))
+        voice.say.assert_not_called()

@@ -396,8 +396,10 @@ def call_control(action, contact):
     """Only operate on a contact-labelled control in the current user's WhatsApp."""
     from .whatsapp import _whatsapp_pid
     pid = _whatsapp_pid()
-    if not pid or not contact or screen_locked():
+    if not pid or not contact:
         return "unavailable"
+    if screen_locked():
+        return "locked"
     with Tree(pid) as tree:
         if action in {"microphone", "route", "restore"}:
             for el in tree.elements():
@@ -432,7 +434,7 @@ def call_control(action, contact):
                     enabled = tree.attr(el, "AXEnabled")
                     if enabled and _boolean_value(enabled):
                         menu_items.append(el)
-            options = buttons or (menu_items if chat_open else [])
+            options = menu_items if chat_open and menu_items else buttons
             if len(options) == 1 and press(options[0], attributes["AXPress"]) == 0:
                 return "pressed"
             return "unavailable"
