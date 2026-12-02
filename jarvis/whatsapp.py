@@ -296,7 +296,10 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
             return send(name, content, _post, started, incoming, leave, linked_number)
         return keys.ask("wa-background " + json.dumps([name, content, started, incoming, leave, linked_number]), timeout=35)
 
+    locked_message = "Unlock your Mac so Jarvis can use the WhatsApp chat window. The message wasn't sent."
     status = request("")
+    if status == "screen locked":
+        return locked_message
     if status != "ready":
         if status in {"chat or composer unavailable", "search unavailable"}:
             return "missing"
@@ -308,6 +311,8 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
     if not body:
         return "ready"
     status = request(body)
+    if status == "screen locked":
+        return locked_message
     if status == "sent":
         global LAST_CONTACT
         LAST_CONTACT = name

@@ -34,6 +34,27 @@ attributes = {n: create_string(None, n.encode(), 0x08000100) for n in (
 )}
 
 
+_session_dictionary = function(AX, "CGSessionCopyCurrentDictionary", P)
+_dictionary_value = function(CF, "CFDictionaryGetValue", P, P, P)
+_boolean_value = function(CF, "CFBooleanGetValue", ct.c_bool, P)
+_lock_key = create_string(None, b"CGSSessionScreenIsLocked", 0x08000100)
+
+
+def screen_locked():
+    session = _session_dictionary()
+    if not session:
+        return False
+    try:
+        locked = _dictionary_value(session, _lock_key)
+        return bool(locked and _boolean_value(locked))
+    finally:
+        release(session)
+
+
+def _chat_label(description):
+    return re.sub(r"[, ]+\d+ unread(?: messages?)?\.?$", "", description, flags=re.I)
+
+
 def clean(s):
     return " ".join("".join(c for c in s if c not in "\u200e\u200f").split())
 
@@ -117,7 +138,7 @@ def preview(contact):
         for el in tree.elements():
             if tree.text(el, "AXRole") not in ("AXStaticText", "AXButton"):
                 continue
-            if tree.text(el, "AXDescription").casefold() == contact.casefold():
+            if _chat_label(tree.text(el, "AXDescription")).casefold() == contact.casefold():
                 entry = _message(tree.text(el, "AXValue"), contact)
                 if entry:
                     matches.add(entry)
@@ -147,7 +168,11 @@ def _write_field(tree, field, pid, text, post, *, replace=False):
         return False
     try:
         if set_attr(field, attributes["AXValue"], value) == 0:
-            return True  # Caller verifies the value before submitting.
+            if not replace:
+                return True  # The composer is verified again before submission.
+            if tree.text(field, "AXValue") == text:
+                return True
+            # Catalyst search may report success without changing the field.
     finally:
         release(value)
     if any(c in text for c in "\r\n\t"):
@@ -183,6 +208,8 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
     body_clean = clean(body)
     marker = "messages in chat with " + contact.casefold()
     while time.monotonic() < deadline:
+        if screen_locked():
+            return "unverified" if submitted else "screen locked"
         with Tree(pid) as tree:
             rows, fields, buttons, searches, back_buttons = [], [], [], [], []
             correct = confirmed = window = False
@@ -221,7 +248,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                     fields.append(el)
                 if role == "AXButton" and (identifier == "ChatBar_SendButton" or desc in ("send", "send message")):
                     buttons.append(el)
-                row_name = re.sub(r"[, ]+\d+ unread(?: messages?)?\.?$", "", desc) if role == "AXButton" else desc
+                row_name = _chat_label(desc) if role == "AXButton" else desc
                 if role in ("AXStaticText", "AXButton") and row_name == contact.casefold():
                     value = tree.text(el, "AXValue")
                     if role == "AXButton" and not any(equal(el, row) for row in rows):
@@ -249,7 +276,12 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             if window and not linked_number and not correct and not opened and not rows and not searched:
                 if len(searches) == 1:
                     if not _write_field(tree, searches[0], pid, contact, post, replace=True):
-                        return "search unavailable"
+                        if search_shortcut:
+                            return "search unavailable"
+                        post(pid, 3, True)
+                        search_shortcut = True
+                        time.sleep(0.25)
+                        continue
                     searched = True
                 elif len(back_buttons) == 1 and not backed_out:
                     backed_out = True
@@ -304,7 +336,7 @@ def incoming_previews(*, unread=False, target=None):
                 continue
             name = tree.text(el, "AXDescription")
             value = tree.text(el, "AXValue")
-            if not name or not value or value.casefold().startswith(("your ", "you:", "draft:")):
+            if not name or not value or value.casefold().startswith("draft:"):
                 continue
             if unread:
                 badge = re.fullmatch(r"(.+?)[, ]+([1-9]\d*) unread(?: messages?)?\.?", name, re.I)
