@@ -305,6 +305,8 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
             return "missing"
         if status in {"ambiguous chat", "number not registered"}:
             return status
+        if status == "chats unavailable":
+            return "I couldn't access WhatsApp’s Chats search."
         if status == "window unavailable":
             return "WhatsApp opened, but its chat window wasn't ready. The message wasn't sent."
         return f"I couldn't prepare the WhatsApp chat for {name}."

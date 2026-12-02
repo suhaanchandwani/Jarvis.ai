@@ -37,6 +37,11 @@ def place(contact, announcement=""):
         if not _alert_device():
             return "Spoken alerts need BlackHole 2ch on this Mac. Install the virtual audio driver to enable them."
     ready = whatsapp._named_chat(name, "")
+    if ready == "missing" and name.casefold() not in whatsapp._EXACT_CHATS:
+        people, _ = whatsapp._resolve(contact)
+        exact = [person for person in people if person["name"].casefold() == name.casefold()]
+        if len(exact) == 1:
+            ready = whatsapp._send_to(name, "", person=exact[0], search_first=False)
     if ready != "ready":
         if ready in {"missing", "ambiguous chat"}:
             return f"I need a unique WhatsApp chat named {name} to call."

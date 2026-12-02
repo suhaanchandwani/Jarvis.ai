@@ -17,10 +17,12 @@ class ChatWindow:
         pass
 
     def elements(self):
-        return ("window", "chat", "composer") if self.visible else ()
+        return ("window", "heading", "chat", "composer") if self.visible else ()
 
     def text(self, element, attribute):
         return {
+            ("heading", "AXRole"): "AXHeading",
+            ("heading", "AXDescription"): "Chats",
             ("window", "AXRole"): "AXWindow",
             ("chat", "AXRole"): "AXGroup",
             ("chat", "AXDescription"): "Messages in chat with Example",
@@ -34,6 +36,44 @@ class WhatsAppReopenTests(unittest.TestCase):
         locked = patch.object(wa_access, "screen_locked", return_value=False)
         self.screen_locked = locked.start()
         self.addCleanup(locked.stop)
+
+    def test_updates_search_is_never_written_before_chats_appears(self):
+        updates = Mock()
+        updates.__enter__ = Mock(return_value=updates)
+        updates.__exit__ = Mock(return_value=False)
+        updates.elements.return_value = ("window", "menu", "search", "contact")
+        updates.text.side_effect = lambda el, key: {
+            ("window", "AXRole"): "AXWindow",
+            ("menu", "AXRole"): "AXMenuItem",
+            ("menu", "AXIdentifier"): "chats",
+            ("menu", "AXTitle"): "Chats",
+            ("search", "AXRole"): "AXTextField",
+            ("search", "AXDescription"): "Search updates",
+            ("contact", "AXRole"): "AXButton",
+            ("contact", "AXDescription"): "Example",
+        }.get((el, key), "")
+        post = Mock()
+        with patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
+             patch.object(wa_access.time, "sleep"), \
+             patch.object(wa_access, "Tree", side_effect=[updates, updates, ChatWindow(True)]), \
+             patch.object(wa_access, "_write_field") as write, \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertEqual(wa_access.send("Example", "", post), "ready")
+        press.assert_called_once_with("menu", wa_access.attributes["AXPress"])
+        write.assert_not_called()
+        post.assert_not_called()
+
+    def test_search_belongs_to_chats_navigation_bar(self):
+        tree = Mock()
+        tree.attr.return_value = "bar"
+        tree.children.return_value = ["heading"]
+        for label in ["Chats", "Updates", "Communities"]:
+            tree.text.side_effect = lambda el, key: {
+                ("bar", "AXIdentifier"): "WDSNavigationBar",
+                ("heading", "AXRole"): "AXHeading",
+                ("heading", "AXDescription"): label,
+            }.get((el, key), "")
+            self.assertEqual(wa_access._is_chat_search(tree, "search"), label == "Chats")
 
     def test_search_replaces_text_when_ax_silently_ignores_write(self):
         tree = Mock()
