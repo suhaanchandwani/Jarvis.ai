@@ -83,11 +83,22 @@ def _announce(name, announcement, mic, output):
             break
         time.sleep(0.75)
     else:
-        _control("end", name)
-        return f"I couldn't confirm that {name} answered. The alert wasn't spoken."
+        ended = _control("end", name)
+        if ended == "ended":
+            return f"I ended the call to {name} after waiting for WhatsApp to show it was connected. The alert wasn't spoken."
+        return f"WhatsApp didn't show a verified connection to {name}. The alert wasn't spoken."
     try:
         if _control("microphone", mic) != "selected":
             return "The call microphone changed. The alert wasn't spoken."
+        for _ in range(8):
+            mic_state = _control("unmute", name)
+            if mic_state == "ready":
+                break
+            if mic_state != "requested":
+                return "I couldn't enable WhatsApp's call microphone. The alert wasn't spoken."
+            time.sleep(0.25)
+        else:
+            return "WhatsApp still shows the microphone muted. The alert wasn't spoken."
         with subprocess.Popen(["/usr/bin/say", "-a", output, "--",
                                "This is Jarvis. " + announcement]) as speech:
             while speech.poll() is None:

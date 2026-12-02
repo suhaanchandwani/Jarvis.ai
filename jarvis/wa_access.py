@@ -419,33 +419,85 @@ def call_control(action, contact):
             return "unavailable"
         name = clean(contact).casefold()
         if action == "dial":
-            matches = [el for el in tree.elements()
-                       if tree.text(el, "AXIdentifier") == "NavigationBar_CallButton"
-                       and tree.text(el, "AXDescription").casefold() == "start voice call with " + name]
-            if len(matches) == 1 and press(matches[0], attributes["AXPress"]) == 0:
+            buttons, menu_items = [], []
+            chat_open = False
+            for el in tree.elements():
+                identifier = tree.text(el, "AXIdentifier")
+                desc = tree.text(el, "AXDescription").casefold()
+                if identifier == "NavigationBar_CallButton" and desc == "start voice call with " + name:
+                    buttons.append(el)
+                if identifier == "ChatMessagesTableView" and desc == "messages in chat with " + name:
+                    chat_open = True
+                if identifier == "voice_call" and tree.text(el, "AXRole") == "AXMenuItem":
+                    enabled = tree.attr(el, "AXEnabled")
+                    if enabled and _boolean_value(enabled):
+                        menu_items.append(el)
+            options = buttons or (menu_items if chat_open else [])
+            if len(options) == 1 and press(options[0], attributes["AXPress"]) == 0:
                 return "pressed"
             return "unavailable"
-        if action not in {"connected", "end"}:
+        if action not in {"connected", "end", "unmute"}:
             return "unavailable"
+        candidates = []
         windows = tree.attr(tree.app, "AXWindows")
         for index in range(count(windows) if windows else 0):
-            window = item(windows, index)
-            nodes = [window]
-            ends = []
-            named = timed = False
-            for el in nodes:
-                role = tree.text(el, "AXRole")
-                labels = [tree.text(el, key).casefold() for key in ("AXDescription", "AXTitle")]
-                if role == "AXStaticText":
-                    labels.append(tree.text(el, "AXValue").casefold())
-                named |= name in labels
-                timed |= any(re.fullmatch(r"(?:\d+:)?\d{1,2}:\d{2}", label) is not None for label in labels)
-                if role == "AXButton" and any(label in {"end call", "hang up"} for label in labels):
-                    ends.append(el)
-                nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
-            if named and len(ends) == 1:
-                if action == "end":
-                    return "ended" if press(ends[0], attributes["AXPress"]) == 0 else "unavailable"
-                if timed:
-                    return "connected"
-    return "unavailable"
+            candidate = _call_window(tree, item(windows, index), name)
+            if candidate:
+                candidates.append(candidate)
+        if len(candidates) != 1:
+            return "unavailable"
+        end_button, status, mute_button = candidates[0]
+        if action == "end":
+            return "ended" if press(end_button, attributes["AXPress"]) == 0 else "unavailable"
+        if action == "unmute":
+            if status != "connected":
+                return "unavailable"
+            if mute_button:
+                return "requested" if press(mute_button, attributes["AXPress"]) == 0 else "unavailable"
+            return "ready"
+        return status
+
+
+_CALL_END_BUTTONS = {"CallUI_EndCallButton", "CallUI_EndButton", "VoiceCall_RootHeader_EndCallButton"}
+_CALL_TITLE = {"CallUI_HeaderViewHeaderLabel", "CallUI_HeaderViewTitle"}
+_CALL_SUBTITLE = "CallUI_HeaderViewSubtitle"
+_CALL_CLOCK = re.compile(r"(?:\d+:)?\d{1,2}:[0-5]\d")
+_CALL_WAITING = re.compile(r"\b(?:ringing|calling|connecting|reconnecting|waiting|on hold)\b", re.I)
+
+
+def _call_window(tree, window, name):
+    """Read the recipient and connection status from the call UI itself."""
+    nodes = [window]
+    end_buttons = []
+    titles, subtitles = set(), set()
+    call_surface = participant = False
+    mute_button = None
+    for el in nodes:
+        identifier = tree.text(el, "AXIdentifier")
+        role = tree.text(el, "AXRole")
+        desc = tree.text(el, "AXDescription").casefold()
+        call_surface |= identifier == "Calling_Window"
+        if identifier == "CallUI_ParticipantAudioCell":
+            participant |= desc in {name, name + " is speaking", name + " is muted"}
+        if role == "AXButton" and desc in {"mute on", "turn on mic", "unmute"}:
+            mute_button = el
+        if role == "AXButton" and (identifier in _CALL_END_BUTTONS or desc == "leave call"):
+            if not any(equal(el, other) for other in end_buttons):
+                end_buttons.append(el)
+        if identifier in _CALL_TITLE or identifier == _CALL_SUBTITLE or el == window:
+            labels = {tree.text(el, key).casefold() for key in ("AXTitle", "AXDescription", "AXValue")}
+            if identifier == _CALL_SUBTITLE:
+                subtitles.update(labels - {""})
+            else:
+                titles.update(labels - {""})
+        nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
+    named_window = call_surface and name + " - whatsapp voice call" in titles
+    if not (named_window or name in titles) or len(end_buttons) != 1:
+        return None
+    if any(_CALL_WAITING.search(label) for label in subtitles):
+        status = "waiting"
+    elif (named_window and participant) or any(label == "connected" or _CALL_CLOCK.fullmatch(label) for label in subtitles):
+        status = "connected"
+    else:
+        status = "unknown"
+    return end_buttons[0], status, mute_button

@@ -47,7 +47,7 @@ class CallTests(unittest.TestCase):
     def test_answered_alert_plays_once_into_virtual_device(self):
         process = Mock(returncode=0)
         process.poll.return_value = 0
-        with patch.object(calling, "_control", side_effect=["connected", "selected", "ended"]), \
+        with patch.object(calling, "_control", side_effect=["connected", "selected", "ready", "ended"]), \
              patch.object(calling.subprocess, "Popen") as speak:
             speak.return_value.__enter__.return_value = process
             self.assertIn("Played", calling._announce("Example", "Please come downstairs",
@@ -69,3 +69,25 @@ class CallTests(unittest.TestCase):
         with patch.object(calling, "_control", return_value="unavailable") as control:
             self.assertIn("WhatsApp cannot select", calling.place("Example", "Come downstairs"))
         control.assert_called_once_with("route", "BlackHole 2ch")
+
+    def test_current_whatsapp_window_requires_remote_participant(self):
+        from jarvis import wa_access
+
+        values = {
+            ("window", "AXTitle"): "Example - WhatsApp voice call",
+            ("surface", "AXIdentifier"): "Calling_Window",
+            ("leave", "AXRole"): "AXButton",
+            ("leave", "AXDescription"): "leave call",
+            ("mic", "AXRole"): "AXButton",
+            ("mic", "AXDescription"): "mute on",
+            ("participant", "AXIdentifier"): "CallUI_ParticipantAudioCell",
+        }
+        tree = Mock()
+        tree.text.side_effect = lambda element, key: values.get((element, key), "")
+        tree.children.side_effect = lambda element: (
+            ["surface", "leave", "mic", "participant"] if element == "window" else []
+        )
+        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "unknown", "mic"))
+        values["participant", "AXDescription"] = "Example is speaking"
+        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "connected", "mic"))
+        self.assertIsNone(wa_access._call_window(tree, "window", "different"))
