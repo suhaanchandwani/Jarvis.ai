@@ -30,7 +30,7 @@ type_id = function(CF, "CFGetTypeID", ct.c_ulong, P)
 string_id = function(CF, "CFStringGetTypeID", ct.c_ulong)()
 read_string = function(CF, "CFStringGetCString", ct.c_bool, P, P, ct.c_long, ct.c_uint32)
 attributes = {n: create_string(None, n.encode(), 0x08000100) for n in (
-    "AXRole", "AXDescription", "AXValue", "AXChildren", "AXPress", "AXFocused", "AXTitle", "AXMenuBar", "AXEnabled", "AXIdentifier", "AXWindows", "AXExtrasMenuBar", "AXParent", "AXFocusedUIElement", "AXSubrole",
+    "AXRole", "AXDescription", "AXValue", "AXChildren", "AXPress", "AXFocused", "AXTitle", "AXMenuBar", "AXMenuItemMarkChar", "AXEnabled", "AXIdentifier", "AXWindows", "AXExtrasMenuBar", "AXParent", "AXFocusedUIElement", "AXSubrole",
 )}
 
 
@@ -358,3 +358,62 @@ def incoming_previews(*, unread=False, target=None):
             if target is None and len(result) >= 4:
                 break
     return result
+
+
+def call_control(action, contact):
+    """Only operate on a contact-labelled control in the current user's WhatsApp."""
+    from .whatsapp import _whatsapp_pid
+    pid = _whatsapp_pid()
+    if not pid or not contact or screen_locked():
+        return "unavailable"
+    name = clean(contact).casefold()
+    with Tree(pid) as tree:
+        if action in {"microphone", "route", "restore"}:
+            for el in tree.elements():
+                if tree.text(el, "AXRole") != "AXMenuItem" or tree.text(el, "AXTitle") != "Microphone":
+                    continue
+                choices = {tree.text(child, "AXTitle"): child for menu in tree.children(el)
+                           for child in tree.children(menu)}
+                selected = [label for label, child in choices.items() if tree.text(child, "AXMenuItemMarkChar")]
+                if len(selected) != 1:
+                    break
+                previous = selected[0]
+                if action == "microphone":
+                    return "selected" if previous == "BlackHole 2ch" else "unavailable"
+                target = contact if action == "restore" else "BlackHole 2ch"
+                if action == "restore" and previous != "BlackHole 2ch":
+                    return "unchanged"
+                if target in choices and (target == previous or press(choices[target], attributes["AXPress"]) == 0):
+                    return "device " + previous
+            return "unavailable"
+        if action == "dial":
+            matches = [el for el in tree.elements()
+                       if tree.text(el, "AXIdentifier") == "NavigationBar_CallButton"
+                       and tree.text(el, "AXDescription").casefold() == "start voice call with " + name]
+            if len(matches) == 1 and press(matches[0], attributes["AXPress"]) == 0:
+                return "pressed"
+            return "unavailable"
+        if action not in {"connected", "end"}:
+            return "unavailable"
+        windows = tree.attr(tree.app, "AXWindows")
+        for index in range(count(windows) if windows else 0):
+            window = item(windows, index)
+            nodes = [window]
+            ends = []
+            named = timed = False
+            for el in nodes:
+                role = tree.text(el, "AXRole")
+                labels = [tree.text(el, key).casefold() for key in ("AXDescription", "AXTitle")]
+                if role == "AXStaticText":
+                    labels.append(tree.text(el, "AXValue").casefold())
+                named |= name in labels
+                timed |= any(re.fullmatch(r"(?:\d+:)?\d{1,2}:\d{2}", label) is not None for label in labels)
+                if role == "AXButton" and any(label in {"end call", "hang up"} for label in labels):
+                    ends.append(el)
+                nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
+            if named and len(ends) == 1:
+                if action == "end":
+                    return "ended" if press(ends[0], attributes["AXPress"]) == 0 else "unavailable"
+                if timed:
+                    return "connected"
+    return "unavailable"

@@ -186,7 +186,7 @@ def _handle(conn):
     if cmd in {"ping", "prompt"}:
         os.write(fd, b"ok\n")
         return
-    if cmd.startswith(("wa-background ", "wa-read ", "wa-target ")) or cmd in {"wa-incoming", "wa-unread", "work-focus-on", "work-focus-off"}:
+    if cmd.startswith(("wa-background ", "wa-read ", "wa-target ", "wa-call ")) or cmd in {"wa-incoming", "wa-unread", "work-focus-on", "work-focus-off"}:
         import json
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         if root not in sys.path:
@@ -199,6 +199,9 @@ def _handle(conn):
             elif cmd in {"wa-incoming", "wa-unread"}:
                 from jarvis.wa_access import incoming_previews
                 answer = json.dumps(incoming_previews(unread=cmd == "wa-unread"))
+            elif cmd.startswith("wa-call "):
+                from jarvis.wa_access import call_control
+                answer = call_control(*json.loads(cmd[8:]))
             elif cmd.startswith("wa-target "):
                 from jarvis.wa_access import incoming_previews
                 answer = json.dumps(incoming_previews(unread=True, target=json.loads(cmd[10:])))

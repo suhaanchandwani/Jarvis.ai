@@ -546,6 +546,17 @@ def _parse_desk(low: str):
 
 def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
+    direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
+    alert = re.fullmatch(r"alert\s+(.+?)\s+(to|that|saying)\s+(.+)", direct, re.I)
+    if alert:
+        name, connector, body = alert.groups()
+        announcement = ("Please " if connector.lower() == "to" else "") + body
+        return "_call", {"contact": name, "announcement": announcement}
+    if re.match(r"^alert(?:\s|$)", direct, re.I):
+        return "_say", {"text": "Who should I alert, and what should I say?"}
+    dial = re.fullmatch(r"(?:whatsapp\s+)?call\s+(.+?)(?:\s+on whatsapp)?", direct, re.I)
+    if dial:
+        return "_call", {"contact": dial[1]}
     t = _clean(text)
     if not t:
         return None
@@ -917,6 +928,9 @@ def handle(text: str):
                 return line
         return None
     name, args = spec
+    if name == "_call":
+        from .calling import place
+        return place(**args)
     if name == "_auto_reply":
         from .auto_reply import set_enabled
         return set_enabled(**args)
