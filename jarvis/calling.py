@@ -1,5 +1,6 @@
 """Explicit user-initiated WhatsApp voice calls and one-shot spoken alerts."""
 import json
+import re
 import subprocess
 import time
 
@@ -18,13 +19,17 @@ def _control(action, contact):
     return "unavailable"
 
 
-def _alert_device():
-    # An explicit audio output keeps the alert off the Mac speakers.
-    import sounddevice as sd
-    for device in sd.query_devices():
-        if device["name"] == "BlackHole 2ch" and device["max_output_channels"] >= 1:
-            return device["name"]
-    return ""
+# Input name in WhatsApp, output name used by macOS speech.
+_ALERT_ROUTES = (("SokujiVirtualAudio", "SokujiVirtualAudio Output"),
+                 ("BlackHole 2ch", "BlackHole 2ch"))
+
+
+def _alert_devices():
+    result = subprocess.run(["/usr/bin/say", "-a", "?"], capture_output=True,
+                            text=True, timeout=5)
+    outputs = {match[1] for match in re.finditer(r"^[ \t]*\d+[ \t]+(.+?)\s*$",
+                                                result.stdout, re.M)}
+    return [route for route in _ALERT_ROUTES if route[1] in outputs]
 
 
 def place(contact, announcement=""):
@@ -34,8 +39,9 @@ def place(contact, announcement=""):
     if any(ch.isdigit() for ch in name) and name != contact:
         name = contact
     if announcement:
-        if not _alert_device():
-            return "Spoken alerts need BlackHole 2ch on this Mac. Install the virtual audio driver to enable them."
+        routes = _alert_devices()
+        if not routes:
+            return "Install the Sokuji virtual microphone driver and reopen WhatsApp to enable spoken alerts."
     ready = whatsapp._named_chat(name, "")
     if ready == "missing" and name.casefold() not in whatsapp._EXACT_CHATS:
         people, _ = whatsapp._resolve(contact)
@@ -50,20 +56,27 @@ def place(contact, announcement=""):
         if _control("dial", name) != "pressed":
             return f"I couldn't verify the voice-call control for {name}."
         return f"Requested a WhatsApp voice call to {name}."
-    route = _control("route", name)
-    if not route.startswith("device "):
-        return "WhatsApp couldn't select the virtual microphone for the alert."
+    for mic, output in routes:
+        route = _control("route", mic)
+        if route.startswith("device "):
+            break
+    else:
+        return "WhatsApp cannot select the alert microphone. Install the Sokuji virtual audio driver, then reopen WhatsApp."
     try:
-        if _control("microphone", name) != "selected":
+        for _ in range(8):
+            if _control("microphone", mic) == "selected":
+                break
+            time.sleep(0.15)
+        else:
             return "I couldn't confirm the alert microphone."
         if _control("dial", name) != "pressed":
             return f"I couldn't verify the voice-call control for {name}."
-        return _announce(name, announcement)
+        return _announce(name, announcement, mic, output)
     finally:
-        _control("restore", route[len("device "):])
+        _control("restore", [mic, route[len("device "):]])
 
 
-def _announce(name, announcement):
+def _announce(name, announcement, mic, output):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if _control("connected", name) == "connected":
@@ -73,9 +86,9 @@ def _announce(name, announcement):
         _control("end", name)
         return f"I couldn't confirm that {name} answered. The alert wasn't spoken."
     try:
-        if _control("microphone", name) != "selected":
+        if _control("microphone", mic) != "selected":
             return "The call microphone changed. The alert wasn't spoken."
-        with subprocess.Popen(["/usr/bin/say", "-a", "BlackHole 2ch", "--",
+        with subprocess.Popen(["/usr/bin/say", "-a", output, "--",
                                "This is Jarvis. " + announcement]) as speech:
             while speech.poll() is None:
                 if _control("connected", name) != "connected":

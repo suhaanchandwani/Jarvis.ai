@@ -398,7 +398,6 @@ def call_control(action, contact):
     pid = _whatsapp_pid()
     if not pid or not contact or screen_locked():
         return "unavailable"
-    name = clean(contact).casefold()
     with Tree(pid) as tree:
         if action in {"microphone", "route", "restore"}:
             for el in tree.elements():
@@ -410,14 +409,15 @@ def call_control(action, contact):
                 if len(selected) != 1:
                     break
                 previous = selected[0]
+                expected, target = contact if action == "restore" else (contact, contact)
                 if action == "microphone":
-                    return "selected" if previous == "BlackHole 2ch" else "unavailable"
-                target = contact if action == "restore" else "BlackHole 2ch"
-                if action == "restore" and previous != "BlackHole 2ch":
+                    return "selected" if previous == expected else "unavailable"
+                if action == "restore" and previous != expected:
                     return "unchanged"
                 if target in choices and (target == previous or press(choices[target], attributes["AXPress"]) == 0):
                     return "device " + previous
             return "unavailable"
+        name = clean(contact).casefold()
         if action == "dial":
             matches = [el for el in tree.elements()
                        if tree.text(el, "AXIdentifier") == "NavigationBar_CallButton"
