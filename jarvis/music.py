@@ -225,6 +225,7 @@ _PLAY_NAMED = r'''
 on run argv
     set q to item 1 of argv
     set wantedName to item 2 of argv
+    set wantedArtist to item 3 of argv
     tell application "Music"
         launch
         set hits to {}
@@ -234,7 +235,7 @@ on run argv
         if (count of hits) is 0 then return "NO_HITS"
         set pick to missing value
         repeat with t in hits
-            if (name of t as string) is wantedName then
+            if (name of t as string) is wantedName and (artist of t as string) is wantedArtist then
                 set pick to t
                 exit repeat
             end if
@@ -262,87 +263,6 @@ on run argv
     return "OPENED"
 end run
 '''
-
-# Music often starts an album at track 1. Step forward to the song that was asked for.
-_LAND_ON = r'''
-on namesMatch(have, want)
-    ignoring case, white space and punctuation
-        if have is want then return true
-    end ignoring
-    return false
-end namesMatch
-on run argv
-    set wanted to item 1 of argv
-    set n to 1
-    try
-        set n to (item 2 of argv) as integer
-    end try
-    if n < 1 then set n to 1
-    tell application "Music"
-        set deadline to (current date) + 8
-        repeat while (current date) < deadline
-            if player state is playing or player state is paused then exit repeat
-            delay 0.25
-        end repeat
-        try
-            set shuffle enabled to false
-        end try
-        if player state is paused then play
-        try
-            if my namesMatch(name of current track as string, wanted) then
-                set t to current track
-                return "Playing " & (name of t as string) & " by " & (artist of t as string)
-            end if
-        end try
-        if n > 1 then
-            repeat (n - 1) times
-                next track
-                delay 0.12
-            end repeat
-            delay 0.35
-            try
-                if my namesMatch(name of current track as string, wanted) then
-                    set t to current track
-                    return "Playing " & (name of t as string) & " by " & (artist of t as string)
-                end if
-            end try
-        end if
-        try
-            set pl to current playlist
-            set total to count of tracks of pl
-            if total > 1 and total < 60 then
-                set idx to 0
-                set i to 0
-                repeat with tr in tracks of pl
-                    set i to i + 1
-                    if my namesMatch(name of tr as string, wanted) then
-                        set idx to i
-                        exit repeat
-                    end if
-                end repeat
-                if idx > 1 then
-                    play (track 1 of pl)
-                    delay 0.4
-                    repeat (idx - 1) times
-                        next track
-                        delay 0.12
-                    end repeat
-                    delay 0.3
-                end if
-            end if
-        end try
-        try
-            set t to current track
-            if my namesMatch(name of t as string, wanted) then
-                if player state is paused then play
-                return "Playing " & (name of t as string) & " by " & (artist of t as string)
-            end if
-        end try
-        return "WRONG"
-    end tell
-end run
-'''
-
 
 _MOOD_SEARCH = {
     "relaxing chill music": ["Peaceful Piano", "Chill Hits", "Relaxing Music"],
@@ -383,15 +303,6 @@ end try
     )
 
 
-def _land_on(title: str, number: int = 1) -> str:
-    ok, text = osascript(_LAND_ON, args=[title or "", str(number or 1)], timeout=25)
-    text = (text or "").strip() if ok else ""
-    if not text or text == "WRONG":
-        _stop_playback()
-        return ""
-    return text
-
-
 def _announce(name: str, artist: str = "") -> str:
     name = (name or "").strip()
     artist = (artist or "").strip()
@@ -402,8 +313,7 @@ def _announce(name: str, artist: str = "") -> str:
     return ""
 
 
-def _wait_playing(seconds: float = 6.0, title: str = "") -> str:
-    before = _playing_line() if title else ""
+def _wait_playing(seconds: float = 6.0, title: str = "", artist: str = "") -> str:
     t0 = time.time()
     last = ""
     while time.time() - t0 < seconds:
@@ -411,12 +321,12 @@ def _wait_playing(seconds: float = 6.0, title: str = "") -> str:
         if last:
             if not title:
                 return last
-            if _titles_match(title, last):
+            if _playing_matches(last, title, artist):
                 return last
         elif not title:
             osascript('tell application "Music" to play', timeout=6)
         time.sleep(0.25)
-    return last if (not title or (last and _titles_match(title, last))) else ""
+    return last if (not title or (last and _playing_matches(last, title, artist))) else ""
 
 
 _FAV_CTX = re.compile(
@@ -468,6 +378,18 @@ def _titles_match(want: str, have: str) -> bool:
     return bool(ww) and set(ww) <= set(hw)
 
 
+def _playing_matches(line: str, title: str, artist: str = "") -> bool:
+    if not line.casefold().startswith("playing "):
+        return False
+    # A title can itself contain "by". Check the artist suffix when known.
+    if artist:
+        prefix, sep, actual_artist = line[8:].rpartition(" by ")
+        return bool(sep and _fold_title(prefix) == _fold_title(title)
+                    and _fold_title(actual_artist) == _fold_title(artist))
+    actual_title, _, _ = line[8:].rpartition(" by ")
+    return bool(actual_title and _fold_title(actual_title) == _fold_title(title))
+
+
 def _track_score(name: str, artist: str, title: str, want_artist: str) -> int:
     nn, nt = _fold_title(name), _fold_title(title)
     if not nt or not nn:
@@ -492,7 +414,7 @@ def _track_score(name: str, artist: str, title: str, want_artist: str) -> int:
         if wa and wa in na:
             score += 40
         elif wa:
-            score -= 25
+            return -1
     return score
 
 
@@ -632,7 +554,7 @@ def _catalog_play(query: str, title: str = "", artist: str = "") -> str:
         return f"I found {who}, but Apple Music did not start that track."
     ok, played = osascript(_PLAY_ALBUM_TRACK, args=[url, str(number)], timeout=40)
     played = (played or "").strip()
-    if ok and played.lower().startswith("playing") and _titles_match(name, played):
+    if ok and played.lower().startswith("playing") and _playing_matches(played, name, who_artist):
         return played
     return f"I found {who}, but Apple Music did not start that track."
 
@@ -876,13 +798,13 @@ def _finish_line(line: str, suffix: str = "") -> str:
     return line + "."
 
 
-def _confirm_playing(want: str, fallback: str = "", suffix: str = "", stop_on_miss: bool = True) -> str:
+def _confirm_playing(want: str, artist: str = "", suffix: str = "", stop_on_miss: bool = True) -> str:
     """Return a spoken line only when the track that started is the one we asked for."""
-    line = _wait_playing(4, title=want)
-    if line and _titles_match(want, line):
+    line = _wait_playing(4, title=want, artist=artist)
+    if line and _playing_matches(line, want, artist):
         return _finish_line(line, suffix)
     actual = _playing_line()
-    if actual and _titles_match(want, actual):
+    if actual and _playing_matches(actual, want, artist):
         return _finish_line(actual, suffix)
     if actual and stop_on_miss:
         _stop_playback()
@@ -928,6 +850,7 @@ _REVEAL_LIBRARY = r'''
 on run argv
     set q to item 1 of argv
     set wantedName to item 2 of argv
+    set wantedArtist to item 3 of argv
     tell application "Music"
         launch
         set hits to {}
@@ -937,7 +860,7 @@ on run argv
         if (count of hits) is 0 then return "NO_HITS"
         set pick to missing value
         repeat with t in hits
-            if (name of t as string) is wantedName then
+            if (name of t as string) is wantedName and (artist of t as string) is wantedArtist then
                 set pick to t
                 exit repeat
             end if
@@ -947,7 +870,9 @@ on run argv
         delay 0.45
         set selName to ""
         try
-            set selName to name of item 1 of selection as string
+            set selectedTrack to item 1 of selection
+            if (artist of selectedTrack as string) is not wantedArtist then return "BAD_SELECTION"
+            set selName to name of selectedTrack as string
         end try
         if selName is not wantedName then return "BAD_SELECTION"
         return "REVEALED"
@@ -1010,7 +935,7 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
         return ""
     idx, name, art = found
     playing = _playing_line()
-    if playing and _titles_match(name, playing) and _current_playlist() == plist:
+    if playing and _playing_matches(playing, name, art) and _current_playlist() == plist:
         return _finish_line(playing, suffix)
     ok, started = osascript(_PLAY_ROW, args=[plist, str(idx)], timeout=30)
     if ok and (started or "").strip() == "REVEALED":
@@ -1029,7 +954,7 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
         who = f"{name} by {art}" if art else name
         return f"I found {who}, but it did not start."
     threading.Thread(target=_repeat_all, daemon=True).start()
-    said = _confirm_playing(name, "", suffix, stop_on_miss=False)
+    said = _confirm_playing(name, art, suffix, stop_on_miss=False)
     if said:
         return said
     who = f"{name} by {art}" if art else name
@@ -1151,7 +1076,7 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     hit = _library_queue_hit(title, artist)
     if hit:
         found_name, found_art = hit
-        ok, revealed = osascript(_REVEAL_LIBRARY, args=[found_name, found_name], timeout=30)
+        ok, revealed = osascript(_REVEAL_LIBRARY, args=[found_name, found_name, found_art], timeout=30)
         if ok and (revealed or "").strip() == "REVEALED":
             return _queue_named(found_name, found_art, prefer_next=prefer_next)
     hits = _itunes_songs(f"{title} {artist}".strip())
@@ -1180,29 +1105,22 @@ def _play_library_search(title: str, artist: str) -> str:
     ok, text = osascript(_SEARCH_HITS, args=[title], timeout=40)
     if not ok or not (text or "").strip():
         return ""
-    best_s, best_name, best_num = 77, "", 1
+    best_s, best_name, best_artist = 77, "", ""
     for line in text.splitlines():
         parts = line.split("\t")
         if len(parts) < 2:
             continue
         name, art = parts[0], parts[1]
-        number = 1
-        if len(parts) > 2:
-            try:
-                number = int(parts[2])
-            except ValueError:
-                number = 1
         _remember_title(name, art)
         score = _track_score(name, art, title, artist)
         if score > best_s:
-            best_s, best_name, best_num = score, name, number
+            best_s, best_name, best_artist = score, name, art
     if not best_name:
         return ""
-    ok, played = osascript(_PLAY_NAMED, args=[best_name, best_name], timeout=40)
+    ok, played = osascript(_PLAY_NAMED, args=[best_name, best_name, best_artist], timeout=40)
     if not ok or not played or "NO_HITS" in played:
         return ""
-    landed = _land_on(best_name, best_num) or played
-    return _confirm_playing(best_name, landed)
+    return _confirm_playing(best_name, best_artist)
 
 
 def _play_search(query: str, kind: str = "song") -> str:
@@ -1212,6 +1130,9 @@ def _play_search(query: str, kind: str = "song") -> str:
     heard = f"{title} by {artist}" if artist else title
     if not title:
         return "I didn't catch a song name."
+    if _wants_favourites(query):
+        return (_play_in_favourites(title, artist, _favourite_names())
+                or f"I couldn't find {heard} in your favourite songs.")
     current = _current_playlist()
     favourites = _favourite_names()
     hit = ""

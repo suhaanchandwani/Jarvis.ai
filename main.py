@@ -305,18 +305,21 @@ class Jarvis:
             threading.Thread(target=start_microphone, daemon=True).start()
         self.speaker.announce("Jarvis initialised.")
         self.mic.flush()
-        phone_mod.start()
+        try:
+            phone_mod.start()
+        except OSError as exc:
+            print(f"Phone access unavailable ({exc}). Local commands still work.")
         from jarvis.auto_reply import poll as poll_auto_reply
         try:
             while not stop.is_set():
                 have_mic = mic_ready.is_set()
                 remote = phone_mod.poll()
                 if remote is not None:
-                    text, box = remote
+                    text, result = remote
                     try:
-                        box.put(self.on_phone(text))
+                        result.set_result(self.on_phone(text))
                     except Exception as exc:
-                        box.put(f"Sorry. {exc}")
+                        result.set_result(f"I couldn't finish the phone command. {exc}")
                     continue
                 cmd = self.ui.next_command(timeout=0 if have_mic else 0.25)
                 if cmd is not None:

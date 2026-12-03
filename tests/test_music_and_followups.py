@@ -61,5 +61,32 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual(session["history"][-2:], [("them", "later"), ("me", "roughly what time?")])
 
 
+class MusicVerificationTests(unittest.TestCase):
+    def test_same_title_by_wrong_artist_is_rejected(self):
+        self.assertEqual(music._track_score("Nightcrawler", "Duke Dumont", "Nightcrawler", "Travis Scott"), -1)
+        self.assertFalse(music._playing_matches("Playing Nightcrawler by Duke Dumont", "Nightcrawler", "Travis Scott"))
+        self.assertTrue(music._playing_matches("Playing Nightcrawler by Travis Scott", "Nightcrawler", "Travis Scott"))
+
+    def test_title_in_artist_name_does_not_confirm_playback(self):
+        self.assertFalse(music._playing_matches("Playing Another Track by A-ha", "A-ha"))
+
+    def test_favourites_only_search_does_not_fall_back_to_catalog(self):
+        with patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \
+             patch.object(music, "_play_in_favourites", return_value=""), \
+             patch.object(music, "_catalog_play") as catalog:
+            self.assertIn("in your favourite songs", music.control_music("play_song", "Example from my favourites"))
+        catalog.assert_not_called()
+
+
+class PhoneQueueTests(unittest.TestCase):
+    def test_expired_request_is_discarded(self):
+        from jarvis import phone
+        import queue
+
+        with patch.object(phone, "_inbox", queue.Queue()):
+            self.assertIn("expired", phone.submit("send a message", timeout=0))
+            self.assertIsNone(phone.poll())
+
+
 if __name__ == "__main__":
     unittest.main()

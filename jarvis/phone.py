@@ -1,4 +1,5 @@
 """A small page for a phone. Jarvis still thinks on this Mac."""
+from concurrent.futures import Future, TimeoutError
 import json
 import os
 import queue
@@ -13,19 +14,24 @@ _token = ""
 
 
 def submit(text: str, timeout: float = 180) -> str:
-    box = queue.Queue(1)
-    _inbox.put((text, box))
+    result = Future()
+    _inbox.put((text, result))
     try:
-        return box.get(timeout=timeout)
-    except queue.Empty:
-        return "That took too long. Try again."
+        return result.result(timeout=timeout)
+    except TimeoutError:
+        if result.cancel():
+            return "The command expired before Jarvis could start it."
+        return "Jarvis started the command and may still be working on it."
 
 
 def poll():
-    try:
-        return _inbox.get_nowait()
-    except queue.Empty:
-        return None
+    while True:
+        try:
+            text, result = _inbox.get_nowait()
+        except queue.Empty:
+            return None
+        if result.set_running_or_notify_cancel():
+            return text, result
 
 
 def _code_path():
@@ -161,6 +167,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
         except Exception:
+            self._send(400, json.dumps({"error": "Bad request"}), "application/json")
+            return
+        if not isinstance(payload, dict):
             self._send(400, json.dumps({"error": "Bad request"}), "application/json")
             return
         given = str(payload.get("code") or "")

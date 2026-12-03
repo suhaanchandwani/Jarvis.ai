@@ -109,7 +109,6 @@ def remaining():
     now = time.time()
     with _lock:
         live = [it for it in _items if it.ends > now]
-        _items[:] = live
         if not live:
             return None
         it = min(live, key=lambda x: x.ends)
@@ -138,10 +137,13 @@ def _notify_ui(seconds: int, label: str, ends: float = 0.0):
         pass
 
 
-def _fire(label: str):
+def _fire(item: _Item):
     with _lock:
-        _items[:] = [it for it in _items if it.timer.is_alive() and it.ends > time.time() + 0.2]
-    _notify_ui(0, label, ends=0)
+        if item not in _items:
+            return
+        _items.remove(item)
+    label = item.label
+    push_state()
     osascript(
         'display notification "Time\'s up." with title "Jarvis" sound name "Submarine"'
     )
@@ -168,7 +170,7 @@ def _fire(label: str):
 def set_timer(seconds: int = 0, label: str = "") -> str:
     try:
         seconds = int(float(seconds))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         seconds = 0
     if seconds < 1:
         return "How long should I set it for?"
@@ -176,13 +178,13 @@ def set_timer(seconds: int = 0, label: str = "") -> str:
         return "That's longer than a day. Give me a shorter time."
     label = (label or "Timer").strip() or "Timer"
     item = _Item(seconds=seconds, label=label, ends=time.time() + seconds, timer=None)
-    item.timer = threading.Timer(seconds, _fire, args=(label,))
+    item.timer = threading.Timer(seconds, _fire, args=(item,))
     item.timer.daemon = True
     with _lock:
         _items.append(item)
         item.timer.start()
         n = len(_items)
-    _notify_ui(seconds, label, ends=item.ends)
+    push_state()
     spoken = spoken_duration(seconds)
     if n > 1:
         return f"Another timer, {spoken}. Starting now."
@@ -204,7 +206,6 @@ def timer_status() -> str:
     now = time.time()
     with _lock:
         live = [it for it in _items if it.ends > now]
-        _items[:] = live
         if not live:
             return "No timer is running."
         bits = [f"{spoken_duration(max(1, int(it.ends - now)))} left" for it in live]

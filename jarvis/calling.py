@@ -122,13 +122,16 @@ def _announce(name, announcement, mic, voice):
             return "WhatsApp still shows the microphone muted. The alert wasn't spoken."
         next_check = 0.0
         call_ended = False
+        missed_checks = 0
 
         def disconnected():
-            nonlocal next_check, call_ended
+            nonlocal next_check, call_ended, missed_checks
             now = time.monotonic()
             if now >= next_check:
                 next_check = now + 0.3
-                call_ended = _control("connected", name) != "connected"
+                status = _control("connected", name)
+                missed_checks = 0 if status == "connected" else missed_checks + 1
+                call_ended = status == "locked" or missed_checks >= 3
             return call_ended
 
         spoken = voice.say(tts.clean_text("This is Jarvis. " + announcement), should_stop=disconnected)
