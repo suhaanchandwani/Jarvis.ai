@@ -5,6 +5,14 @@ from jarvis import calling, intent
 
 
 class CallTests(unittest.TestCase):
+    def test_dial_uses_verified_full_whatsapp_label(self):
+        with patch.object(calling, "focus_active", return_value=False), \
+             patch.object(calling, "_load_saved", return_value={}), \
+             patch.object(calling.whatsapp, "_named_chat", return_value="ready Example 😘"), \
+             patch.object(calling, "_control", return_value="pressed") as dial:
+            calling.place("example")
+        dial.assert_called_once_with("dial", "Example 😘")
+
     def test_explicit_commands(self):
         self.assertEqual(intent.parse("Hey Jarvis, call Mum on WhatsApp"), ("_call", {"contact": "Mum"}))
         self.assertEqual(intent.parse("alert Pops to come downstairs"),
@@ -23,7 +31,7 @@ class CallTests(unittest.TestCase):
              patch.object(calling.whatsapp, "_send_to", return_value="ready") as open_number, \
              patch.object(calling, "_control", return_value="pressed") as dial:
             self.assertIn("to Mum", calling.place("Mom"))
-        lookup.assert_called_once_with("Mum", "")
+        lookup.assert_called_once_with("Mum", "", for_call=True)
         open_number.assert_called_once_with("Mum", "", person=person, search_first=False)
         dial.assert_called_once_with("dial", "Mum")
 

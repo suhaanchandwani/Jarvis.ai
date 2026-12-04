@@ -196,7 +196,12 @@ def _is_chat_search(tree, element):
                         for child in tree.children(bar)))
 
 
-def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None):
+def _without_chat_suffix(name):
+    # Contacts can append emoji that never appear in dictated names.
+    return re.sub(r"[^\w]+$", "", name.casefold())
+
+
+def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
     deadline = start + 15
@@ -215,13 +220,18 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
     before_send = 0
     saw_window = False
     body_clean = clean(body)
-    marker = "messages in chat with " + contact.casefold()
+    for_call = for_call and not body and not linked_number
+    target = contact.casefold()
+
+    def matches(name):
+        return name.casefold() == target or (for_call and bool(target) and _without_chat_suffix(name) == target)
     while time.monotonic() < deadline:
         if screen_locked():
             return "unverified" if submitted else "screen locked"
         with Tree(pid) as tree:
             rows, fields, buttons, searches, back_buttons = [], [], [], [], []
             correct = confirmed = window = False
+            resolved_chat = ""
             chats_visible = False
             chats_menu = None
             outgoing = 0
@@ -250,7 +260,14 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 desc = description.casefold()
                 if role == "AXStaticText" and body:
                     outgoing += _outgoing_description(description, contact, body_clean)
-                correct |= role == "AXGroup" and desc in (marker, "messages in group " + contact.casefold(), "messages in group chat " + contact.casefold())
+                if role == "AXGroup":
+                    for prefix in ("messages in chat with ", "messages in group chat ", "messages in group "):
+                        if desc.startswith(prefix):
+                            label = description[len(prefix):]
+                            if matches(label):
+                                correct = True
+                                resolved_chat = label
+                            break
                 identifier = tree.text(el, "AXIdentifier")
                 if identifier == "TokenizedSearchBar_TextView" and _is_chat_search(tree, el):
                     searches.append(el)
@@ -260,8 +277,8 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                     fields.append(el)
                 if role == "AXButton" and (identifier == "ChatBar_SendButton" or desc in ("send", "send message")):
                     buttons.append(el)
-                row_name = _chat_label(desc) if role == "AXButton" else desc
-                if role in ("AXStaticText", "AXButton") and row_name == contact.casefold():
+                row_name = _chat_label(description) if role == "AXButton" else description
+                if role in ("AXStaticText", "AXButton") and matches(row_name):
                     value = tree.text(el, "AXValue")
                     if role == "AXButton":
                         parent = tree.attr(el, "AXParent")
@@ -297,6 +314,10 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 if preview(contact) != "them: " + incoming[0] or cancelled():
                     return "message changed"
             if correct and not body and len(fields) == 1:
+                if for_call:
+                    if resolved_chat.casefold() != target and len(rows) > 1:
+                        return "ambiguous chat"
+                    return "ready " + resolved_chat
                 return "ready"
             if not linked_number and not correct and len(rows) > 1:
                 return "ambiguous chat"

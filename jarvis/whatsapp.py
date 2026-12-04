@@ -278,7 +278,7 @@ def _send_to(contact: str, body: str, person: dict = None, *, leave=False, searc
         return str(exc)
 
 
-def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None):
+def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False):
     import json
     from .key_helper import _post
     from .wa_access import send
@@ -292,14 +292,19 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
         return _AX_HELP
 
     def request(content):
+        options = [started, incoming, leave, linked_number]
+        if for_call:
+            options.append(True)
         if poster == "python":
-            return send(name, content, _post, started, incoming, leave, linked_number)
-        return keys.ask("wa-background " + json.dumps([name, content, started, incoming, leave, linked_number]), timeout=35)
+            return send(name, content, _post, *options)
+        return keys.ask("wa-background " + json.dumps([name, content, *options]), timeout=35)
 
     locked_message = "Unlock your Mac so Jarvis can use the WhatsApp chat window. The message wasn't sent."
     status = request("")
     if status == "screen locked":
         return locked_message
+    if for_call and status.startswith("ready "):
+        return status
     if status != "ready":
         if status in {"chat or composer unavailable", "search unavailable"}:
             return "missing"

@@ -56,7 +56,10 @@ def place(contact, announcement=""):
         routes = _alert_devices()
         if not routes:
             return "Install the Sokuji virtual microphone driver and reopen WhatsApp to enable spoken alerts."
-    ready = whatsapp._named_chat(name, "")
+    ready = whatsapp._named_chat(name, "", for_call=True)
+    if ready.startswith("ready "):
+        name = ready[len("ready "):]
+        ready = "ready"
     use_contact = ready == "missing" or (ready == "ambiguous chat" and family)
     if use_contact and name.casefold() not in whatsapp._EXACT_CHATS:
         people, _ = whatsapp._resolve(contact)
