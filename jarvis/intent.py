@@ -1,5 +1,6 @@
 """Deterministic commands. Messaging always beats music. WhatsApp is the default."""
 import re
+import time
 from . import config, eggs
 from .remind import looks_like_schedule, parse_title, parse_when, schedule
 from .timer import parse_duration
@@ -248,11 +249,36 @@ def _scrub_body(body: str) -> str:
     return body.strip(" .?!")
 
 
+_REPORTED_VERBS = {
+    "is": "are", "was": "were", "has": "have", "does": "do", "needs": "need",
+    "wants": "want", "goes": "go", "comes": "come", "gets": "get", "says": "say",
+    "isn't": "aren't", "wasn't": "weren't", "hasn't": "haven't", "doesn't": "don't",
+}
+
+
+def _direct_message(body, connector):
+    """Render a relayed statement or instruction for the recipient."""
+    if connector == "saying" or body.startswith(('"', "'", "“")):
+        return body
+    if connector == "that":
+        body = re.sub(
+            r"^(?:he|she|they)\s+([\w']+)",
+            lambda m: "you " + _REPORTED_VERBS.get(m[1].lower(), m[1]),
+            body, flags=re.I,
+        )
+        body = re.sub(r"^(?:his|her|their)\s+", "your ", body, flags=re.I)
+    else:
+        body = re.sub(r"^(?:him|her|them)\s+(?:to\s+)?", "", body, flags=re.I)
+        body = re.sub(r"^((?:tell|ask|call|text|message)\s+)(?:his|her|their)\s+",
+                      r"\1your ", body, flags=re.I)
+    return body
+
+
 def _extract_who_body(t: str):
     patterns = [
         r"^ask\s+(?:if|whether)\s+(?P<who>[\w.'-]+)\s+got\s+(?P<body>.+)",
         r"^(?:tell|message|text)\s+(?P<who>.+?)\s+(?:that|saying|to say)\s+(?P<body>.+)",
-        r"^(?:message|text)\s+(?P<who>.+?)\s+telling\s+(?:him|her|them)\s+to\s+(?P<body>.+)",
+        r"^(?:message|text)\s+(?P<who>.+?)\s+telling\s+(?:him|her|them)\s+(?:to\s+)?(?P<body>.+)",
         r"^tell\s+(?P<who>.+?)\s+to\s+(?P<body>.+)",
         rf"ask\s+(?:my\s+)?(?P<who>.+?)\s+(?P<body>(?:asking\s+|to\s+ask\s+|if\s+|whether\s+)?(?:why|how|what|when|where|who|to|if|whether|that)\b.+)",
         rf"^(?:message|text|whatsapp|tell|ask)\s+(?:my\s+)?(?P<who>(?:(?!\b(?:saying|says|asking|that|to say|to ask)\b|:).)+?)\s+"
@@ -291,6 +317,9 @@ def _extract_who_body(t: str):
         quoted = re.search(r"(?:\b(?:saying|says|to say|and say|that)|:)\s*$", prefix, re.I)
         asking = re.match(r"ask\b", t, re.I) or re.search(r"\b(?:asking|to ask)\s*$", prefix, re.I)
         body = _scrub_body(raw_body)
+        indirect = re.fullmatch(r"tell\s+.+?\s+(that|to)\s*", prefix, re.I)
+        if indirect:
+            body = _direct_message(body, indirect[1].lower())
         reported = not quoted and bool(re.match(r"(?:if|whether)\b", raw_body, re.I) or (
             asking and re.match(r"(?:why|how|what|when|where|who)\b", body, re.I)
         ))
@@ -550,7 +579,15 @@ def parse(text: str):
     alert = re.fullmatch(r"alert\s+(.+?)\s+(to|that|saying)\s+(.+)", direct, re.I)
     if alert:
         name, connector, body = alert.groups()
-        announcement = ("Please " if connector.lower() == "to" else "") + body
+        if name.casefold() in {"him", "her", "them"}:
+            name = _recent_contact()
+            if not name:
+                return "_say", {"text": "Who should I alert?"}
+        connector = connector.lower()
+        body = _direct_message(body, connector)
+        if connector == "to" and not body.casefold().startswith("please "):
+            body = "Please " + body
+        announcement = body
         return "_call", {"contact": name, "announcement": announcement}
     if re.match(r"^alert(?:\s|$)", direct, re.I):
         return "_say", {"text": "Who should I alert, and what should I say?"}
@@ -560,6 +597,13 @@ def parse(text: str):
     t = _clean(text)
     if not t:
         return None
+    follow_recipient = re.fullmatch(r"tell\s+(him|her|them)\s+(?:(to|that|saying)\s+)?(.+)", t, re.I)
+    if follow_recipient:
+        contact = _recent_contact()
+        if not contact:
+            return "_say", {"text": "Who should I send that to?"}
+        body = _direct_message(follow_recipient[3], (follow_recipient[2] or "to").lower())
+        return "check_whatsapp", {"action": "send", "contact": contact, "body": body}
     if re.fullmatch(
         r"(?:yes[, ]+|ok(?:ay)?[, ]+)?(?:please )?(?:do it|do that|send it|send that|go ahead|yes send(?: it)?)",
         t,
@@ -899,6 +943,12 @@ def parse(text: str):
 
 
 _last_send = {"contact": "", "body": "", "ok": False}
+_recent_recipient = ("", 0.0)
+
+
+def _recent_contact():
+    contact, verified_at = _recent_recipient
+    return contact if time.monotonic() - verified_at <= 120 else ""
 
 
 def remember_send(contact: str, body: str):
@@ -917,6 +967,7 @@ def messaging_lock(text: str) -> bool:
 
 
 def handle(text: str):
+    global _recent_recipient
     cleaned = _clean(text)
     spec = parse(text)
     if spec is None:
@@ -930,7 +981,11 @@ def handle(text: str):
     name, args = spec
     if name == "_call":
         from .calling import place
-        return place(**args)
+        _recent_recipient = ("", 0.0)
+        result = place(**args)
+        if result.startswith(("Requested a WhatsApp voice call to ", "I played your alert to ")) or " replied, “" in result:
+            _recent_recipient = (args["contact"], time.monotonic())
+        return result
     if name == "_auto_reply":
         from .auto_reply import set_enabled
         return set_enabled(**args)
@@ -949,7 +1004,16 @@ def handle(text: str):
         if not body:
             return "I couldn't turn that into a clear question. Say exactly what you'd like me to send."
         args["body"] = body
+    sending = name == "check_whatsapp" and args.get("action") == "send"
+    if sending:
+        _recent_recipient = ("", 0.0)
+        if args.get("body") and not args.get("style_question"):
+            remember_send(args.get("contact", ""), args["body"])
     result = call_tool(name, args)
-    if name == "check_whatsapp" and (args or {}).get("action") == "send":
+    if sending:
         note_send_result(result)
+        contact = args.get("contact", "")
+        sent = re.fullmatch(r"WhatsApp message sent to (.+)\.", result)
+        if sent and not re.search(r"[,;]|\band\b|&", sent[1] + " " + contact, re.I):
+            _recent_recipient = (sent[1], time.monotonic())
     return flavor(result)

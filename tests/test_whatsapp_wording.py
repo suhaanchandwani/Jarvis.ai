@@ -5,6 +5,31 @@ from jarvis import compose, intent, whatsapp
 
 
 class WhatsAppWordingTests(unittest.TestCase):
+    def test_indirect_instructions_and_tense_are_converted(self):
+        cases = {
+            "tell Alex to calm down": "calm down",
+            "message Alex telling him quiet down": "quiet down",
+            "tell Alex that he was too loud": "you were too loud",
+            "tell Alex that she has to quiet down": "you have to quiet down",
+            "tell Alex saying he needs to calm down": "he needs to calm down",
+        }
+        for request, expected in cases.items():
+            with self.subTest(request=request):
+                _, args = intent.parse(request)
+                self.assertEqual(args["body"], expected)
+        _, args = intent.parse("alert Alex to tell his mum to calm down")
+        self.assertEqual(args["announcement"], "Please tell your mum to calm down")
+
+    def test_pronoun_followup_requires_recent_verified_recipient(self):
+        with patch.object(intent, "_recent_recipient", ("", 0)), \
+             patch.object(intent, "call_tool", return_value="WhatsApp message sent to Alex.") as send:
+            self.assertEqual(intent.handle("tell him to quiet down"), "Who should I send that to?")
+            send.assert_not_called()
+            self.assertEqual(intent.handle("tell Alex to calm down"), "Ok.")
+            self.assertEqual(intent.handle("tell him quiet down"), "Ok.")
+            send.assert_called_with("check_whatsapp",
+                                    {"action": "send", "contact": "Alex", "body": "quiet down"})
+
     def test_preserves_question_type_tense_and_point_of_view(self):
         cases = {
             "ask Alex if he was called by the tutor": "Did the tutor call you?",

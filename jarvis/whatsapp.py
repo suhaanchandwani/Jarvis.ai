@@ -349,6 +349,20 @@ def _send_phrase(phrase: str, body: str) -> str:
         return f"Several chats match {name}. Which one did you mean?"
     if result != "missing":
         return result
+    spoken_names = {label.casefold() for label in config.LOCAL.get("preserve_recipient_prefixes", [])}
+    if not group and name.casefold() in spoken_names:
+        from .wa_access import _without_chat_suffix
+
+        people, _ = _resolve(name)
+        matches = [person for person in people
+                   if _without_chat_suffix(person["name"]) == name.casefold()]
+        if len(matches) == 1 and len(matches[0].get("phones") or []) == 1:
+            return _send_to(name, body, person=matches[0], search_first=False)
+        resolved = _named_chat(name, "", for_call=True)
+        if resolved.startswith("ready "):
+            return _named_chat(resolved[len("ready "):], body)
+        if resolved == "ambiguous chat":
+            return f"Several chats match {name}. Which one did you mean?"
     if group or exact_chat:
         return f"I couldn't find a WhatsApp chat named {name}. Tell me the exact chat name."
     found, missing, ambiguous = _expand_recipients(phrase)
