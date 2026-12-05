@@ -83,10 +83,30 @@ class CallTests(unittest.TestCase):
         control.assert_called_with("restore", ["SokujiVirtualAudio", "Original Mic"])
 
     def test_answered_alert_plays_once_into_virtual_device(self):
+        from types import SimpleNamespace
+
         voice = Mock()
-        with patch.object(calling, "_control", side_effect=["connected", "selected", "ready", "ended"]):
-            self.assertIn("Played", calling._announce("Example", "Please come downstairs",
-                                                      "SokujiVirtualAudio", voice))
+        audio = object()
+        events = []
+        statuses = iter(["connected", "selected", "ready", "ended"])
+
+        def control(action, target):
+            events.append(action)
+            return next(statuses)
+
+        def transcribe(data, *, reply):
+            self.assertIs(data, audio)
+            self.assertTrue(reply)
+            events.append("transcribe")
+            return "Yes."
+
+        with patch.object(calling, "_control", side_effect=control), \
+             patch.object(calling, "_listen_reply", return_value=audio), \
+             patch.dict("sys.modules", {"jarvis.stt": SimpleNamespace(transcribe=transcribe)}):
+            self.assertEqual(calling._announce("Example", "Please come downstairs",
+                                              "SokujiVirtualAudio", voice, output="Loopback"),
+                             "Example replied, “Yes.”")
+        self.assertEqual(events, ["connected", "microphone", "unmute", "end", "transcribe"])
         voice.say.assert_called_once()
         self.assertEqual(voice.say.call_args.args, ("This is Jarvis. Please come downstairs",))
         self.assertTrue(callable(voice.say.call_args.kwargs["should_stop"]))
@@ -117,13 +137,26 @@ class CallTests(unittest.TestCase):
         tree.children.side_effect = lambda element: (
             ["surface", "leave", "mic", "participant"] if element == "window" else []
         )
-        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "unknown", "mic"))
+        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "unknown", "mic", None))
         values["participant", "AXDescription"] = "Example is speaking"
-        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "connected", "mic"))
+        self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "connected", "mic", None))
         self.assertIsNone(wa_access._call_window(tree, "window", "different"))
 
     def test_mac_lock_while_ringing_reports_cause_and_skips_speech(self):
         voice = Mock()
         with patch.object(calling, "_control", return_value="locked"):
-            self.assertIn("Mac locked", calling._announce("Example", "Test", "Mic", voice))
+            self.assertIn("Mac locked", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
         voice.say.assert_not_called()
+
+
+    def test_unavailable_capture_still_leaves_five_seconds(self):
+        from types import SimpleNamespace
+
+        device = SimpleNamespace(PortAudioError=OSError, InputStream=Mock())
+        with patch.dict("sys.modules", {"sounddevice": device}), \
+             patch.object(calling, "_control", return_value="unavailable"), \
+             patch.object(calling.time, "monotonic", side_effect=[20, 20]), \
+             patch.object(calling.time, "sleep") as sleep:
+            self.assertIsNone(calling._listen_reply("Example", "Mic", "Loopback"))
+        sleep.assert_called_once_with(5)
+        device.InputStream.assert_not_called()

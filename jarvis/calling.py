@@ -94,12 +94,57 @@ def place(contact, announcement=""):
                 return "Kokoro couldn't open the virtual audio output for this alert."
             if _control("dial", name) != "pressed":
                 return f"I couldn't verify the voice-call control for {name}."
-            return _announce(name, announcement, mic, voice)
+            return _announce(name, announcement, mic, voice, output=output)
     finally:
         _control("restore", [mic, route[len("device "):]])
 
 
-def _announce(name, announcement, mic, voice):
+def _listen_reply(name, mic, output):
+    """Record only incoming audio after silencing the outgoing loopback."""
+    import sounddevice as sd
+    from .config import SAMPLE_RATE
+
+    deadline = time.monotonic() + 5
+    previous = ""
+    try:
+        for _ in range(5):
+            state = _control("mute", name)
+            if state == "ready":
+                break
+            if state != "requested":
+                return None
+            time.sleep(0.15)
+        else:
+            return None
+
+        route = _control("speaker_route", output)
+        if not route.startswith("device "):
+            return None
+        previous = route[len("device "):]
+        if _control("speaker_selected", output) != "selected":
+            return None
+        rate = int(sd.query_devices(mic, "input")["default_samplerate"])
+        with sd.InputStream(device=mic, samplerate=rate, channels=1, dtype="int16") as stream:
+            frames = max(0, int((deadline - time.monotonic()) * rate))
+            if not frames:
+                return None
+            audio, _ = stream.read(frames)
+        samples = audio[:, 0]
+        if rate == SAMPLE_RATE:
+            return samples
+        import numpy as np
+
+        positions = np.arange(0, len(samples), rate / SAMPLE_RATE)
+        return np.interp(positions, np.arange(len(samples)), samples).astype(np.int16)
+    except (OSError, ValueError, sd.PortAudioError):
+        return None
+    finally:
+        time.sleep(max(0, deadline - time.monotonic()))
+        if previous:
+            _control("speaker_restore", [output, previous])
+
+
+def _announce(name, announcement, mic, voice, *, output):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         status = _control("connected", name)
@@ -144,6 +189,16 @@ def _announce(name, announcement, mic, voice):
             return "The call ended before I could confirm the full alert."
         if not spoken:
             return "The call connected, but Kokoro couldn't finish playing the alert."
-        return f"Played your alert into the call with {name}."
+        reply_audio = _listen_reply(name, mic, output)
     finally:
         _control("end", name)
+    if reply_audio is None:
+        return f"I played your alert to {name}, but couldn't capture the reply audio."
+    from .stt import transcribe
+    try:
+        reply = transcribe(reply_audio, reply=True)
+    except Exception:
+        return f"I played your alert to {name}, but couldn't transcribe the reply."
+    if reply:
+        return f'{name} replied, “{reply}”'
+    return f"I played your alert to {name} and didn't hear a clear reply in five seconds."

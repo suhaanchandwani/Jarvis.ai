@@ -434,9 +434,10 @@ def call_control(action, contact):
     if screen_locked():
         return "locked"
     with Tree(pid) as tree:
-        if action in {"microphone", "route", "restore"}:
+        if action in {"microphone", "route", "restore", "speaker_selected", "speaker_route", "speaker_restore"}:
+            menu_title = "Speaker" if action.startswith("speaker_") else "Microphone"
             for el in tree.elements():
-                if tree.text(el, "AXRole") != "AXMenuItem" or tree.text(el, "AXTitle") != "Microphone":
+                if tree.text(el, "AXRole") != "AXMenuItem" or tree.text(el, "AXTitle") != menu_title:
                     continue
                 choices = {tree.text(child, "AXTitle"): child for menu in tree.children(el)
                            for child in tree.children(menu)}
@@ -444,10 +445,11 @@ def call_control(action, contact):
                 if len(selected) != 1:
                     break
                 previous = selected[0]
-                expected, target = contact if action == "restore" else (contact, contact)
-                if action == "microphone":
+                restoring = action in {"restore", "speaker_restore"}
+                expected, target = contact if restoring else (contact, contact)
+                if action in {"microphone", "speaker_selected"}:
                     return "selected" if previous == expected else "unavailable"
-                if action == "restore" and previous != expected:
+                if restoring and previous != expected:
                     return "unchanged"
                 if target in choices and (target == previous or press(choices[target], attributes["AXPress"]) == 0):
                     return "device " + previous
@@ -471,7 +473,7 @@ def call_control(action, contact):
             if len(options) == 1 and press(options[0], attributes["AXPress"]) == 0:
                 return "pressed"
             return "unavailable"
-        if action not in {"connected", "end", "unmute"}:
+        if action not in {"connected", "end", "unmute", "mute"}:
             return "unavailable"
         candidates = []
         windows = tree.attr(tree.app, "AXWindows")
@@ -481,14 +483,22 @@ def call_control(action, contact):
                 candidates.append(candidate)
         if len(candidates) != 1:
             return "unavailable"
-        end_button, status, mute_button = candidates[0]
+        end_button, status, unmute_button, mute_button = candidates[0]
         if action == "end":
             return "ended" if press(end_button, attributes["AXPress"]) == 0 else "unavailable"
+        if action == "mute":
+            if status != "connected":
+                return "unavailable"
+            if unmute_button:
+                return "ready"
+            if mute_button and press(mute_button, attributes["AXPress"]) == 0:
+                return "requested"
+            return "unavailable"
         if action == "unmute":
             if status != "connected":
                 return "unavailable"
-            if mute_button:
-                return "requested" if press(mute_button, attributes["AXPress"]) == 0 else "unavailable"
+            if unmute_button:
+                return "requested" if press(unmute_button, attributes["AXPress"]) == 0 else "unavailable"
             return "ready"
         return status
 
@@ -506,7 +516,7 @@ def _call_window(tree, window, name):
     end_buttons = []
     titles, subtitles = set(), set()
     call_surface = participant = False
-    mute_button = None
+    mute_button = unmute_button = None
     for el in nodes:
         identifier = tree.text(el, "AXIdentifier")
         role = tree.text(el, "AXRole")
@@ -515,6 +525,8 @@ def _call_window(tree, window, name):
         if identifier == "CallUI_ParticipantAudioCell":
             participant |= desc in {name, name + " is speaking", name + " is muted"}
         if role == "AXButton" and desc in {"mute on", "turn on mic", "unmute"}:
+            unmute_button = el
+        if role == "AXButton" and desc in {"mute off", "turn off mic", "mute", "mute microphone"}:
             mute_button = el
         if role == "AXButton" and (identifier in _CALL_END_BUTTONS or desc == "leave call"):
             if not any(equal(el, other) for other in end_buttons):
@@ -535,4 +547,4 @@ def _call_window(tree, window, name):
         status = "connected"
     else:
         status = "unknown"
-    return end_buttons[0], status, mute_button
+    return end_buttons[0], status, unmute_button, mute_button
