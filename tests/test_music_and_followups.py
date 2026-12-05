@@ -62,6 +62,15 @@ class FollowUpTests(unittest.TestCase):
 
 
 class MusicVerificationTests(unittest.TestCase):
+    def test_play_waits_for_music_window_after_opening(self):
+        with patch.object(music, "osascript", side_effect=[(True, "false"), (True, "true")]), \
+             patch.object(music, "mac_run") as open_app, \
+             patch.object(music, "_play_search", return_value="Playing Example") as play:
+            open_app.return_value.returncode = 0
+            self.assertEqual(music.control_music("play_song", "Example"), "Playing Example")
+        open_app.assert_called_once_with(["open", "-g", "-a", "Music"], timeout=8)
+        play.assert_called_once_with("Example", "song")
+
     def test_same_title_by_wrong_artist_is_rejected(self):
         self.assertEqual(music._track_score("Nightcrawler", "Duke Dumont", "Nightcrawler", "Travis Scott"), -1)
         self.assertFalse(music._playing_matches("Playing Nightcrawler by Duke Dumont", "Nightcrawler", "Travis Scott"))
@@ -71,7 +80,8 @@ class MusicVerificationTests(unittest.TestCase):
         self.assertFalse(music._playing_matches("Playing Another Track by A-ha", "A-ha"))
 
     def test_favourites_only_search_does_not_fall_back_to_catalog(self):
-        with patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \
              patch.object(music, "_play_in_favourites", return_value=""), \
              patch.object(music, "_catalog_play") as catalog:
             self.assertIn("in your favourite songs", music.control_music("play_song", "Example from my favourites"))

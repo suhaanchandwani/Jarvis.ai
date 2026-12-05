@@ -355,7 +355,9 @@ def _send_phrase(phrase: str, body: str) -> str:
     if not found and not ambiguous:
         return f"I couldn't find {_names(missing)} in Contacts, so I did not send it."
     if len(found) == 1 and not missing and not ambiguous:
-        return _send_to(found[0].get("name") or "", body, person=found[0])
+        person = found[0]
+        return _send_to(person.get("name") or "", body, person=person,
+                        search_first=(person.get("name") or "").casefold() != name.casefold())
     sent = []
     failed = list(missing)
     for person in found:

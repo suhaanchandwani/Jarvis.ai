@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from jarvis import wa_access
+from jarvis import wa_access, whatsapp
 
 
 class ChatWindow:
@@ -36,6 +36,23 @@ class WhatsAppReopenTests(unittest.TestCase):
         locked = patch.object(wa_access, "screen_locked", return_value=False)
         self.screen_locked = locked.start()
         self.addCleanup(locked.stop)
+
+    def test_quit_whatsapp_is_launched_before_chat_preparation(self):
+        with patch.object(whatsapp, "_whatsapp_pid", side_effect=[0, 42]), \
+             patch.object(whatsapp, "mac_run", return_value=Mock(returncode=0)) as open_app, \
+             patch.object(whatsapp.keys, "ensure_poster", return_value="python"), \
+             patch.object(wa_access, "send", return_value="ready") as prepare:
+            self.assertEqual(whatsapp._named_chat("Example", ""), "ready")
+        open_app.assert_called_once_with(["open", "-g", "-a", "WhatsApp"], timeout=12)
+        prepare.assert_called_once()
+
+    def test_same_contact_uses_saved_number_after_missing_chat(self):
+        person = {"name": "Example"}
+        with patch.object(whatsapp, "_named_chat", return_value="missing"), \
+             patch.object(whatsapp, "_expand_recipients", return_value=([person], [], [])), \
+             patch.object(whatsapp, "_send_to", return_value="sent") as send:
+            self.assertEqual(whatsapp._send_phrase("Example", "Test"), "sent")
+        send.assert_called_once_with("Example", "Test", person=person, search_first=False)
 
     def test_updates_search_is_never_written_before_chats_appears(self):
         updates = Mock()

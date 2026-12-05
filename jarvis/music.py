@@ -2,6 +2,7 @@
 import difflib
 import os
 import re
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1154,14 +1155,54 @@ def _play_search(query: str, kind: str = "song") -> str:
     return f"I couldn't find {heard}."
 
 
+_PLAY_ACTIONS = {
+    "play", "resume", "playpause", "favourites", "favorites", "favourite_songs",
+    "favorite_songs", "play_mix", "play_mood", "play_collection", "play_song",
+    "play_artist", "play_album", "play_playlist", "search", "play_search",
+    "add_to_queue", "queue", "play_next",
+}
+
+_MUSIC_WINDOW = """
+if application "Music" is running then
+    tell application "Music"
+        repeat with musicWindow in browser windows
+            if visible of musicWindow then return true
+        end repeat
+    end tell
+end if
+return false
+"""
+
+
+def _open_music():
+    """Open Music's browser in the background before commands that select tracks."""
+    if osascript(_MUSIC_WINDOW, timeout=3) == (True, "true"):
+        return True
+    try:
+        opened = mac_run(["open", "-g", "-a", "Music"], timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if opened.returncode:
+        return False
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if osascript(_MUSIC_WINDOW, timeout=3) == (True, "true"):
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def control_music(action: str, query: str = "") -> str:
     """Control Apple Music: play, pause, next, previous, now_playing, or play a search query."""
     action = (action or "").strip().lower().replace(" ", "_")
     query = (query or "").strip()
+    if action in _PLAY_ACTIONS and not _open_music():
+        return "I couldn't open the Apple Music window."
     if action in ("now_playing", "status", "what"):
         ok, text = osascript(_NOW)
         return text if ok else f"Music error: {text}"
-    if action == "resume" or (action == "play" and not query):
+    if action in {"resume", "play", "play_song", "play_artist", "play_album",
+                  "play_playlist", "search", "play_search"} and (action == "resume" or not query):
         ok, error = osascript('tell application "Music" to play')
         if not ok:
             return f"Music error: {error}"
@@ -1181,8 +1222,6 @@ def control_music(action: str, query: str = "") -> str:
     if action in ("play_mix", "play_mood", "play_collection"):
         return _catalog_collection(query or "relaxing chill music")
     if action in ("play_song", "play_artist", "play_album", "play_playlist", "search", "play_search"):
-        if not query:
-            return control_music("play")
         kind = {
             "play_song": "song",
             "play_artist": "artist",

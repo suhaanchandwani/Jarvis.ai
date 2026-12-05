@@ -214,7 +214,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
         return "message changed"
 
     opened = written = submitted = searched = False
-    search_shortcut = backed_out = False
+    search_pressed = search_shortcut = backed_out = False
     reopened = requested_chats = False
     row_pressed_at = None
     before_send = 0
@@ -326,6 +326,11 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             if window and not linked_number and not correct and not opened and not rows and not searched:
                 if len(searches) == 1:
                     if not _write_field(tree, searches[0], pid, contact, post, replace=True):
+                        if not search_pressed:
+                            search_pressed = True
+                            if press(searches[0], attributes["AXPress"]) == 0:
+                                time.sleep(0.25)
+                                continue
                         if search_shortcut:
                             return "search unavailable"
                         post(pid, 3, True)
