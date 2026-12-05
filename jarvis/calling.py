@@ -61,7 +61,9 @@ def place(contact, announcement=""):
         name = ready[len("ready "):]
         ready = "ready"
     use_contact = ready == "missing" or (ready == "ambiguous chat" and family)
-    if use_contact and name.casefold() not in whatsapp._EXACT_CHATS:
+    if use_contact:
+        # A literal WhatsApp name can also have an exact Contacts entry.
+        # Resolve only that name, never a longer or fuzzy contact match.
         people, _ = whatsapp._resolve(contact)
         exact = [person for person in people if person["name"].casefold() == name.casefold()]
         if len(exact) == 1:

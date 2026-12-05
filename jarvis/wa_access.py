@@ -178,8 +178,15 @@ def _write_field(tree, field, pid, text, post, *, replace=False):
     if any(c in text for c in "\r\n\t"):
         return False  # Multiline input must use AXValue to avoid an accidental submit.
     focused = tree.attr(tree.app, "AXFocusedUIElement")
-    if not focused or not equal(focused, field):
-        return False
+    if focused:
+        if not equal(focused, field):
+            return False
+    else:
+        # Catalyst can expose focus on the field even when the app has no
+        # AXFocusedUIElement while its window is in the background.
+        field_focused = tree.attr(field, "AXFocused")
+        if not replace or not field_focused or not _boolean_value(field_focused):
+            return False
     if replace:
         post(pid, 0, True)
     # Bound each event's UTF-16 payload and keep surrogate pairs together.

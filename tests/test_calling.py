@@ -13,6 +13,21 @@ class CallTests(unittest.TestCase):
             calling.place("example")
         dial.assert_called_once_with("dial", "Example 😘")
 
+    def test_failed_literal_chat_search_uses_only_exact_saved_contact(self):
+        exact = {"name": "Example"}
+        longer = {"name": "Example Longer"}
+        with patch.object(calling, "focus_active", return_value=False), \
+             patch.object(calling, "_load_saved", return_value={}), \
+             patch.object(calling.whatsapp, "_named_chat", return_value="missing"), \
+             patch.object(calling.whatsapp, "_resolve", side_effect=[([longer], ""), ([longer, exact], "")]), \
+             patch.object(calling.whatsapp, "_send_to", return_value="ready") as number, \
+             patch.object(calling, "_control", return_value="pressed") as dial:
+            self.assertIn("need a unique", calling.place("Example"))
+            dial.assert_not_called()
+            self.assertIn("Requested", calling.place("Example"))
+            number.assert_called_once_with("Example", "", person=exact, search_first=False)
+            dial.assert_called_once_with("dial", "Example")
+
     def test_explicit_commands(self):
         self.assertEqual(intent.parse("Hey Jarvis, call Mum on WhatsApp"), ("_call", {"contact": "Mum"}))
         self.assertEqual(intent.parse("alert Pops to come downstairs"),
