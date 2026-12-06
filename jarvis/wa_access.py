@@ -161,6 +161,15 @@ def owner_returned(start):
     return not ok or active.strip().casefold().startswith("net.whatsapp.")
 
 
+def _field_focused(tree, field):
+    focused = tree.attr(tree.app, "AXFocusedUIElement")
+    if focused:
+        return equal(focused, field)
+    # Background Catalyst apps can expose focus only on the field.
+    value = tree.attr(field, "AXFocused")
+    return bool(value and _boolean_value(value))
+
+
 def _write_field(tree, field, pid, text, post, *, replace=False):
     """AX first. Fall back only on an identified, app-local focused input."""
     value = create_string(None, text.encode(), 0x08000100)
@@ -177,16 +186,8 @@ def _write_field(tree, field, pid, text, post, *, replace=False):
         release(value)
     if any(c in text for c in "\r\n\t"):
         return False  # Multiline input must use AXValue to avoid an accidental submit.
-    focused = tree.attr(tree.app, "AXFocusedUIElement")
-    if focused:
-        if not equal(focused, field):
-            return False
-    else:
-        # Catalyst can expose focus on the field even when the app has no
-        # AXFocusedUIElement while its window is in the background.
-        field_focused = tree.attr(field, "AXFocused")
-        if not replace or not field_focused or not _boolean_value(field_focused):
-            return False
+    if not _field_focused(tree, field):
+        return False
     if replace:
         post(pid, 0, True)
     # Bound each event's UTF-16 payload and keep surrogate pairs together.
@@ -221,6 +222,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
         return "message changed"
 
     opened = written = submitted = searched = False
+    composer_focus_requested = False
     search_pressed = search_shortcut = backed_out = False
     reopened = requested_chats = False
     row_pressed_at = None
@@ -370,15 +372,19 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                             return "unverified"
                         submitted = True
                     elif not buttons:
-                        focused = tree.attr(tree.app, "AXFocusedUIElement")
-                        if not focused or not equal(focused, field):
+                        if not _field_focused(tree, field):
                             return "composer unavailable"
                         post(pid, 36)
                         submitted = True
                 elif not written and not current:
-                    if not _write_field(tree, field, pid, body, post):
+                    if _write_field(tree, field, pid, body, post):
+                        written = True
+                    elif not composer_focus_requested and tree.text(field, "AXIdentifier") == "ChatBar_ComposerTextView":
+                        composer_focus_requested = True
+                        if press(field, attributes["AXPress"]) != 0:
+                            return "composer unavailable"
+                    else:
                         return "composer unavailable"
-                    written = True
                 elif current and not written:
                     return "another draft is open"
         time.sleep(0.25)

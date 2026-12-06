@@ -146,6 +146,18 @@ class WhatsAppReopenTests(unittest.TestCase):
                 write.assert_called_once()
                 press.assert_called_once()
 
+    def test_focuses_verified_composer_before_retrying_write(self):
+        chat = ChatWindow(True)
+        with patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
+             patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 16]), \
+             patch.object(wa_access.time, "sleep"), \
+             patch.object(wa_access, "Tree", return_value=chat), \
+             patch.object(wa_access, "_write_field", side_effect=[False, True]) as write, \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertEqual(wa_access.send("Example", "Test", Mock()), "draft could not be sent")
+        self.assertEqual(write.call_count, 2)
+        press.assert_called_once_with("composer", wa_access.attributes["AXPress"])
+
     def test_reopens_running_app_with_no_window_before_preparing_chat(self):
         post = Mock()
         with patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
