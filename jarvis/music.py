@@ -741,14 +741,26 @@ def _play_library() -> str:
     return "I couldn't start your library in Apple Music. Open Music once and try again."
 
 
+_FIRST_PLAYLIST_TRACK = _FIND_LIST + r'''
+on run argv
+    set targetPlaylist to my findList(item 1 of argv)
+    if targetPlaylist is missing value then return ""
+    tell application "Music"
+        if (count of tracks of targetPlaylist) is 0 then return ""
+        set firstSong to first track of targetPlaylist
+        return (name of firstSong as string) & tab & (artist of firstSong as string)
+    end tell
+end run
+'''
+
+
 def _play_favourites() -> str:
-    missing = "I couldn't find a Favourite Songs playlist in Apple Music."
-    last = missing
-    for name in _favourite_names():
-        last = _play_playlist(name, "Playing your favourite songs in order.", missing)
-        if last != missing and "is empty" not in (last or "") and not (last or "").startswith("I couldn't"):
-            return last
-    return last
+    for playlist in _favourite_names():
+        ok, metadata = osascript(_FIRST_PLAYLIST_TRACK, args=[playlist], timeout=12)
+        if ok and metadata:
+            name, _, artist = metadata.partition("\t")
+            return _start_playlist_row(playlist, 1, name, artist, "from your favourite songs")
+    return "I couldn't find any songs in your Favourite Songs playlist."
 
 
 _SONG_CACHE = []
@@ -938,6 +950,10 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
     playing = _playing_line()
     if playing and _playing_matches(playing, name, art) and _current_playlist() == plist:
         return _finish_line(playing, suffix)
+    return _start_playlist_row(plist, idx, name, art, suffix)
+
+
+def _start_playlist_row(plist: str, idx: int, name: str, art: str, suffix: str) -> str:
     ok, started = osascript(_PLAY_ROW, args=[plist, str(idx)], timeout=30)
     if ok and (started or "").strip() == "REVEALED":
         from . import keys

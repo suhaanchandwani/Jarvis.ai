@@ -62,6 +62,15 @@ class FollowUpTests(unittest.TestCase):
 
 
 class MusicVerificationTests(unittest.TestCase):
+    def test_favourites_restarts_at_first_playlist_row(self):
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \
+             patch.object(music, "osascript", return_value=(True, "Top Song\tArtist")), \
+             patch.object(music, "_start_playlist_row", return_value="Playing Top Song") as start:
+            self.assertEqual(music.control_music("favourites"), "Playing Top Song")
+        start.assert_called_once_with("Favorite Songs", 1, "Top Song", "Artist",
+                                      "from your favourite songs")
+
     def test_play_waits_for_music_window_after_opening(self):
         with patch.object(music, "osascript", side_effect=[(True, "false"), (True, "true")]), \
              patch.object(music, "mac_run") as open_app, \
