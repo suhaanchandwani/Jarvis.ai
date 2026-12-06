@@ -62,6 +62,18 @@ class FollowUpTests(unittest.TestCase):
 
 
 class MusicVerificationTests(unittest.TestCase):
+    def test_disabled_song_menu_retries_with_verified_track_context(self):
+        from jarvis import keys
+        import json
+
+        with patch.object(music, "_selection_is", return_value=True), \
+             patch.object(keys, "ask", side_effect=["disabled", "ok"]) as queue:
+            self.assertEqual(music._queue_named("Too Good", "Drake", prefer_next=False),
+                             "Added Too Good by Drake to the queue.")
+        command = queue.call_args.args[0]
+        self.assertEqual(json.loads(command.removeprefix("queue-catalog ")),
+                         ["Too Good", None, False, "Drake"])
+
     def test_favourites_restarts_at_first_playlist_row(self):
         with patch.object(music, "_open_music", return_value=True), \
              patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \

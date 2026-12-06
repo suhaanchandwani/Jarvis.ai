@@ -1008,12 +1008,15 @@ end tell
 
 
 def _queue_named(name: str, art: str, prefer_next: bool = True) -> str:
+    import json
     from . import keys
 
     who = f"{name} by {art}" if art else name
     if not _selection_is(name):
         return f"I couldn't select {who} in Music."
     result = keys.ask("play-next" if prefer_next else "add-queue", timeout=12)
+    if result in {"disabled", "missing", "unavailable"} and art:
+        result = keys.ask("queue-catalog " + json.dumps([name, None, prefer_next, art]), timeout=20)
     if result == "first":
         return f"Added {who} as the first queued song."
     if result == "ok":

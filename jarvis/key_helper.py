@@ -107,7 +107,7 @@ def _append_music():
     return result
 
 
-def _queue_catalog(title, number, prefer_next):
+def _queue_catalog(title, number, prefer_next, artist=""):
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if root not in sys.path:
@@ -118,19 +118,30 @@ def _queue_catalog(title, number, prefer_next):
         pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "Music"]).split()[0])
     except (subprocess.CalledProcessError, IndexError, ValueError):
         return "unavailable"
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + (2 if artist else 10)
     while time.monotonic() < deadline:
         with Tree(pid) as tree:
             buttons = []
             for el in tree.elements():
-                if tree.text(el, "AXRole") != "AXStaticText" or tree.text(el, "AXValue") != title:
+                if tree.text(el, "AXRole") != "AXStaticText":
+                    continue
+                label = tree.text(el, "AXValue").rstrip(" \ufffc")
+                if label != title:
                     continue
                 cell = tree.attr(el, "AXParent")
                 row = tree.attr(cell, "AXParent") if cell else None
                 if not row or tree.text(row, "AXRole") != "AXRow":
                     continue
                 children = [item for column in tree.children(row) for item in tree.children(column)]
-                if str(number) not in {tree.text(item, "AXValue") for item in children}:
+                if artist:
+                    table = tree.attr(row, "AXParent")
+                    if not table or tree.text(table, "AXIdentifier") != "trackTable":
+                        continue
+                    artist_field = next((child for child in children
+                                         if tree.text(child, "AXIdentifier") == "valueField"), None)
+                    if not artist_field or tree.text(artist_field, "AXValue") != artist:
+                        continue
+                elif str(number) not in {tree.text(item, "AXValue") for item in children}:
                     continue
                 for item in children:
                     if (tree.text(item, "AXRole") == "AXButton"
