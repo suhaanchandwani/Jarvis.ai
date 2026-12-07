@@ -129,7 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if st == .listening { overlay.cancelAutoHide() }
             if st != prev {
                 switch st {
-                case .listening: HudAudio.shared.play(.listen)
+                case .listening:
+                    if ev["followup"] as? Bool != true { HudAudio.shared.play(.listen) }
                 case .thinking, .transcribing: HudAudio.shared.play(.think)
                 case .speaking: HudAudio.shared.play(.ack)
                 default: break

@@ -216,6 +216,7 @@ private struct QuietSparkle: View {
 // MARK: - Main Island Container
 
 private struct Island: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var focused: FocusState<Bool>.Binding
     var pictureHeight: CGFloat = 0
@@ -233,7 +234,7 @@ private struct Island: View {
             if model.hasExchange {
                 ResultCard(model: model, pictureHeight: pictureHeight)
                     .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
+                        insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 7)).combined(with: .scale(scale: 0.99, anchor: .top)),
                         removal: .opacity
                     ))
             } else {
@@ -502,14 +503,26 @@ struct ActivityPopover: View {
 }
 
 private struct Logo: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var epoch = Date.now
+    @State private var angle = 0.0
+
+    private func speed(_ state: JState) -> Double {
+        switch state {
+        case .thinking, .transcribing: return 95
+        case .speaking, .listening: return 48
+        case .idle: return 16
+        }
+    }
+
     var size: CGFloat
     var lineWidth: CGFloat
     var state: JState
     var level: Double
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { tl in
+            let t = reduceMotion ? 0 : tl.date.timeIntervalSinceReferenceDate
             let breathe = 1.0 + 0.022 * sin(t * 2.0)
             let busy = state == .thinking || state == .transcribing
             let glow = state == .listening ? 0.22 + level * 0.28 : (state == .speaking ? 0.16 : 0.07)
@@ -580,11 +593,17 @@ private struct Logo: View {
                         style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
                     )
                     .frame(width: size + 8, height: size + 8)
-                    .rotationEffect(.degrees(t * (busy ? 165 : 30)))
+                    .rotationEffect(.degrees(reduceMotion ? 0 : angle + tl.date.timeIntervalSince(epoch) * speed(state)))
             }
             .frame(width: size, height: size)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: state)
             .scaleEffect(breathe)
             .shadow(color: .white.opacity(glow), radius: 11)
+        }
+        .onChange(of: state) { oldState, _ in
+            let now = Date.now
+            angle = (angle + now.timeIntervalSince(epoch) * speed(oldState)).truncatingRemainder(dividingBy: 360)
+            epoch = now
         }
     }
 }
@@ -994,7 +1013,7 @@ private struct WaitStage: View {
             let pulse = 0.75 + 0.25 * (0.5 + 0.5 * sin(t * 2.4))
 
             HStack(spacing: 8) {
-                Text("Synthesizing response")
+                Text("Thinking…")
                     .font(sfd(15.5, .medium))
                     .tracking(-0.1)
                     .foregroundStyle(

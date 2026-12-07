@@ -5,6 +5,14 @@ from jarvis import intent, music
 
 
 class ExistingCommandTests(unittest.TestCase):
+    def test_conversational_alert_and_signoff(self):
+        self.assertEqual(
+            intent.parse("Hey, could you alert Alex to lock in?"),
+            ("_call", {"contact": "Alex", "announcement": "Please lock in"}),
+        )
+        self.assertTrue(intent.ends_conversation("That's all."))
+        self.assertFalse(intent.ends_conversation("No, play my favourites instead."))
+
     def test_command_routes(self):
         cases = {
             "message Alex saying I am here": (

@@ -188,7 +188,7 @@ class Mic:
         self._pre.clear()
         return chunks
 
-    def record_utterance(self, preroll=None, on_level=None, cancel=None) -> np.ndarray:
+    def record_utterance(self, preroll=None, on_level=None, cancel=None, *, followup=False) -> np.ndarray:
         frames = list(preroll or [])
         # Preroll is the wake-word tail — do not treat it as the command already started.
         started, silent = False, 0.0
@@ -200,13 +200,15 @@ class Mic:
             if cancel is not None and cancel.is_set():
                 return np.zeros(0, dtype=np.int16)
             data = self.read_chunk(0.25)
+            if followup and not started and time.time() - t0 >= config.NO_SPEECH_TIMEOUT:
+                break
             if data is None:
                 continue
             frames.append(data)
             rms = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
             if on_level is not None:
                 on_level(_level(rms))
-            if len(noise_samples) < 8:
+            if len(noise_samples) < 8 and (not followup or rms < config.SILENCE_RMS):
                 noise_samples.append(rms)
             noise = float(np.median(noise_samples)) if noise_samples else 80.0
             threshold = max(config.SILENCE_RMS, noise * 2.2)
@@ -221,7 +223,7 @@ class Mic:
                     break
                 if not started and elapsed > config.NO_SPEECH_TIMEOUT:
                     break
-        if not frames:
+        if not frames or (followup and not started):
             return np.zeros(0, dtype=np.int16)
         return _trim_and_pad(np.concatenate(frames), threshold=max(config.SILENCE_RMS, 150))
 

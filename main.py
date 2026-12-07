@@ -29,7 +29,8 @@ def _one_instance():
     globals()["_instance_lock"] = fh
 
 
-_one_instance()
+if __name__ == "__main__":
+    _one_instance()
 
 from jarvis import audio, config, eggs, images, intent, timer as timers, ui as ui_mod, vocab
 from jarvis.brain import Brain
@@ -169,6 +170,7 @@ class Jarvis:
                 self.mic.resume()
             else:
                 self.mic.flush()
+        return not heard.is_set() and not self.abort.is_set()
 
     def _while_speaking(self, heard, done):
         """Cut speech off when the user says stop. Ignores the speaker echo."""
@@ -199,7 +201,7 @@ class Jarvis:
                         said = transcribe_barge(clip)
                     except Exception:
                         said = ""
-                    if intent.is_stop(said):
+                    if not done.is_set() and intent.is_stop(said):
                         print(f"You: {said}")
                         heard.set()
                         self.speaker.interrupt()
@@ -208,19 +210,36 @@ class Jarvis:
                 floor = 0.9 * floor + 0.1 * min(rms, floor * 1.5)
 
     def from_audio(self, uttered, source: str):
-        self.ui.state("transcribing")
-        if self.ui.cancel.is_set() or uttered.size == 0:
-            self.ui.state("idle")
-            self.ui.emit(type="done", source=source)
-            return
-        text = _call(transcribe, uttered)
-        print(f"You: {text}")
-        if not text:
-            self.ui.emit(type="user", text="")
-            self.deliver("Sorry, I didn't catch that.", source)
-            return
-        self.ui.emit(type="user", text=text)
-        self.deliver(self.think(text), source)
+        followup = False
+        while uttered.size and not self.abort.is_set():
+            self.ui.state("transcribing")
+            text = _call(transcribe, uttered)
+            if self.abort.is_set():
+                break
+            print(f"You: {text}")
+            if not text:
+                if not followup:
+                    self.ui.emit(type="user", text="")
+                    self.deliver("Sorry, I didn't catch that.", source)
+                break
+            if followup and intent.ends_conversation(text):
+                break
+            self.ui.emit(type="user", text=text)
+            reply = self.think(text)
+            dialling = reply.startswith("Requested a WhatsApp voice call to ")
+            if reply.startswith("I played your alert to ") or " replied, “" in reply:
+                reply += " Anything else?"
+            if not self.deliver(reply, source) or dialling or intent.ends_conversation(text):
+                return
+            if self.mic.stream is None:
+                return
+            self.ui.emit(type="state", value="listening", followup=True)
+            followup = True
+            uttered = self.mic.record_utterance(
+                on_level=self.ui.level, cancel=self.abort, followup=True,
+            )
+        self.ui.state("idle")
+        self.ui.emit(type="done", source=source)
 
     def on_wake(self):
         print("Wake word detected. Speak now...")
