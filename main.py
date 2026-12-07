@@ -312,20 +312,29 @@ class Jarvis:
         hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
         print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
         next_mic_attempt = 0.0
+        mic_starting = threading.Lock()
 
-        def start_microphone(allow_prompt=False):
+        def start_microphone(allow_prompt=False, ptt=False):
             nonlocal next_mic_attempt
             next_mic_attempt = time.monotonic() + 5
-            if self.mic.active:
+            if self.mic.active or not mic_starting.acquire(blocking=False):
                 return
-            try:
-                self.mic.start(allow_prompt=allow_prompt)
-                print("Microphone stream started.")
-            except Exception as exc:
-                print(f"Microphone unavailable ({exc}). Typed commands still work.")
-                if allow_prompt:
-                    self.ui.emit(type="show", focus=True)
-                    self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
+
+            def open_device():
+                try:
+                    self.mic.start(allow_prompt=allow_prompt)
+                    print("Microphone stream started.")
+                    if ptt and self.ui.ptt_down.is_set():
+                        self.ui.commands.put({"type": "ptt"})
+                except Exception as exc:
+                    print(f"Microphone unavailable ({exc}). Typed commands still work.")
+                    if allow_prompt:
+                        self.ui.emit(type="show", focus=True)
+                        self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
+                finally:
+                    mic_starting.release()
+
+            threading.Thread(target=open_device, daemon=True).start()
 
         if audio.microphone_authorization() == 3:
             start_microphone()
@@ -359,12 +368,9 @@ class Jarvis:
                     elif cmd["type"] == "screen":
                         self.on_screen(cmd.get("text") or "")
                     elif cmd["type"] == "enable_mic" or (cmd["type"] == "ptt" and not have_mic):
-                        start_microphone(allow_prompt=True)
+                        start_microphone(allow_prompt=True, ptt=cmd["type"] == "ptt")
                         if cmd["type"] == "ptt":
-                            if self.mic.active and self.ui.ptt_down.is_set():
-                                self.on_ptt()
-                            else:
-                                self.ui.state("idle")
+                            self.ui.state("idle")
                     elif cmd["type"] == "ptt" and self.ui.ptt_down.is_set():
                         self.on_ptt()
                     continue
