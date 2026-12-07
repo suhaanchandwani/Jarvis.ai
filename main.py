@@ -121,8 +121,9 @@ class Jarvis:
         images.attach(emit=self.ui.emit)
 
     # ---- one interaction ------------------------------------------------
-    def think(self, text: str) -> str:
-        text = vocab.correct(text or "")
+    def think(self, text: str, *, transcribed=False) -> str:
+        if not transcribed:
+            text = vocab.correct(text or "")
         self.ui.state("thinking")
         try:
             return _call(self.brain.respond, text)
@@ -225,7 +226,7 @@ class Jarvis:
             if followup and intent.ends_conversation(text):
                 break
             self.ui.emit(type="user", text=text)
-            reply = self.think(text)
+            reply = self.think(text, transcribed=True)
             dialling = reply.startswith("Requested a WhatsApp voice call to ")
             if reply.startswith("I played your alert to ") or " replied, “" in reply:
                 reply += " Anything else?"

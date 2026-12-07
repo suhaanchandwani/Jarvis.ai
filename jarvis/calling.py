@@ -1,5 +1,5 @@
 """Explicit user-initiated WhatsApp voice calls and one-shot spoken alerts."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 import subprocess
@@ -56,6 +56,21 @@ def place(contact, announcement=""):
         routes = _alert_devices()
         if not routes:
             return "Install the Sokuji virtual microphone driver and reopen WhatsApp to enable spoken alerts."
+    with ExitStack() as resources:
+        # Model loading runs in the voice subprocess during chat and device lookup.
+        first_output = routes[0][1] if announcement else None
+        voice = resources.enter_context(tts.kokoro_output(first_output)) if announcement else None
+        name, error = _prepare_chat(contact, name, family)
+        if error:
+            return error
+        if announcement:
+            return _place_alert(name, announcement, routes, first_output, voice, resources)
+        if _control("dial", name) != "pressed":
+            return f"I couldn't verify the voice-call control for {name}."
+        return f"Requested a WhatsApp voice call to {name}."
+
+
+def _prepare_chat(contact, name, family):
     ready = whatsapp._named_chat(name, "", for_call=True)
     if ready.startswith("ready "):
         name = ready[len("ready "):]
@@ -70,12 +85,12 @@ def place(contact, announcement=""):
             ready = whatsapp._send_to(name, "", person=exact[0], search_first=False)
     if ready != "ready":
         if ready in {"missing", "ambiguous chat"}:
-            return f"I need a unique WhatsApp chat named {name} to call."
-        return ready
-    if not announcement:
-        if _control("dial", name) != "pressed":
-            return f"I couldn't verify the voice-call control for {name}."
-        return f"Requested a WhatsApp voice call to {name}."
+            return None, f"I need a unique WhatsApp chat named {name} to call."
+        return None, ready
+    return name, ""
+
+
+def _place_alert(name, announcement, routes, first_output, voice, resources):
     for mic, output in routes:
         route = _control("route", mic)
         if route.startswith("device "):
@@ -89,7 +104,9 @@ def place(contact, announcement=""):
             time.sleep(0.15)
         else:
             return "I couldn't confirm the alert microphone."
-        with _keep_awake(), tts.kokoro_output(output) as voice:
+        if output != first_output:
+            voice = resources.enter_context(tts.kokoro_output(output))
+        with _keep_awake():
             if not voice.ready.wait(15) or voice.failed:
                 return "Kokoro couldn't open the virtual audio output for this alert."
             if _control("dial", name) != "pressed":

@@ -62,6 +62,40 @@ class FollowUpTests(unittest.TestCase):
 
 
 class MusicVerificationTests(unittest.TestCase):
+    def test_play_peaches_uses_feature_credit_in_favourites_before_other_sources(self):
+        name = "Peaches (feat. Daniel Caesar & GIVĒON)"
+        rows = f"1\t{name}\tJustin Bieber"
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "osascript", return_value=(True, rows)), \
+             patch.object(music, "_playing_line", return_value=""), \
+             patch.object(music, "_current_playlist", side_effect=AssertionError("another playlist")), \
+             patch.object(music, "_catalog_play", side_effect=AssertionError("catalog fallback")), \
+             patch.object(music, "_start_playlist_row", return_value="Playing Peaches") as start:
+            self.assertEqual(intent.handle("play Peaches"), "Playing Peaches.")
+        start.assert_called_once_with("Favourite Songs", 1, name, "Justin Bieber", "from your favourite songs")
+
+    def test_named_track_is_not_rewritten_to_a_cached_title_or_contact(self):
+        with patch.object(vocab, "contact_names", side_effect=AssertionError("contacts lookup")), \
+             patch.object(music, "_SONG_CACHE", ["Peaches Remix"]):
+            self.assertEqual(vocab.correct("Play Peaches"), "Play Peaches")
+
+    def test_unreadable_favourites_prevents_speculative_playback(self):
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "osascript", return_value=(False, "timed out")), \
+             patch.object(music, "_catalog_play", side_effect=AssertionError("catalog fallback")):
+            self.assertIn("couldn't read Favourite Songs", music.control_music("play", "Peaches"))
+
+    def test_missing_favourite_can_still_play_a_catalog_track(self):
+        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "_play_in_favourites", return_value=""), \
+             patch.object(music, "_current_playlist", return_value=""), \
+             patch.object(music, "_play_library_search", return_value=""), \
+             patch.object(music, "_catalog_play", return_value="Playing Example by Artist") as catalog:
+            self.assertEqual(music._play_search("Example by Artist"), "Playing Example by Artist")
+            catalog.assert_called_once_with("Example by Artist", "Example", "Artist")
+
     def test_disabled_song_menu_retries_with_verified_track_context(self):
         from jarvis import keys
         import json
@@ -96,6 +130,12 @@ class MusicVerificationTests(unittest.TestCase):
         self.assertEqual(music._track_score("Nightcrawler", "Duke Dumont", "Nightcrawler", "Travis Scott"), -1)
         self.assertFalse(music._playing_matches("Playing Nightcrawler by Duke Dumont", "Nightcrawler", "Travis Scott"))
         self.assertTrue(music._playing_matches("Playing Nightcrawler by Travis Scott", "Nightcrawler", "Travis Scott"))
+
+    def test_queue_rejects_same_title_by_another_artist(self):
+        with patch.object(music, "osascript", return_value=(True, "Peaches\tOther Artist")), \
+             patch.object(music.time, "sleep"), patch("jarvis.keys.ask") as queue:
+            self.assertIn("couldn't select", music._queue_named("Peaches", "Justin Bieber"))
+            queue.assert_not_called()
 
     def test_title_in_artist_name_does_not_confirm_playback(self):
         self.assertFalse(music._playing_matches("Playing Another Track by A-ha", "A-ha"))

@@ -88,8 +88,8 @@ class Tree:
         children = self.attr(element, "AXChildren")
         return [item(children, i) for i in range(count(children))] if children else []
 
-    def elements(self):
-        nodes = [self.app]
+    def elements(self, root=None, *, skip_messages=False):
+        nodes = [root or self.app]
         seen = {}
         for element in nodes:
             bucket = seen.setdefault(cf_hash(element), [])
@@ -97,6 +97,8 @@ class Tree:
                 continue
             bucket.append(element)
             yield element
+            if skip_messages and self.text(element, "AXIdentifier") == "ChatMessagesTableView":
+                continue
             if element == self.app:
                 windows = self.attr(element, "AXWindows")
                 if windows:
@@ -240,11 +242,13 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
         with Tree(pid) as tree:
             rows, fields, buttons, searches, back_buttons = [], [], [], [], []
             correct = confirmed = window = False
+            call_labels = set()
             resolved_chat = ""
             chats_visible = False
             chats_menu = None
             outgoing = 0
-            for el in tree.elements():
+            elements = tree.elements(skip_messages=True) if for_call else tree.elements()
+            for el in elements:
                 role = tree.text(el, "AXRole")
                 if role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "chats" and tree.text(el, "AXTitle") == "Chats":
                     chats_menu = el
@@ -278,6 +282,8 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                                 resolved_chat = label
                             break
                 identifier = tree.text(el, "AXIdentifier")
+                if for_call and identifier == "NavigationBar_CallButton" and desc.startswith("start voice call with "):
+                    call_labels.add(desc[len("start voice call with "):])
                 if identifier == "TokenizedSearchBar_TextView" and _is_chat_search(tree, el):
                     searches.append(el)
                 if role == "AXButton" and identifier == "BackButton":
@@ -322,7 +328,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             if correct and incoming and body and not submitted:
                 if preview(contact) != "them: " + incoming[0] or cancelled():
                     return "message changed"
-            if correct and not body and len(fields) == 1:
+            if correct and not body and (len(fields) == 1 or (for_call and resolved_chat.casefold() in call_labels)):
                 if for_call:
                     if resolved_chat.casefold() != target and len(rows) > 1:
                         return "ambiguous chat"
@@ -442,7 +448,8 @@ def call_control(action, contact):
     with Tree(pid) as tree:
         if action in {"microphone", "route", "restore", "speaker_selected", "speaker_route", "speaker_restore"}:
             menu_title = "Speaker" if action.startswith("speaker_") else "Microphone"
-            for el in tree.elements():
+            menu_bar = tree.attr(tree.app, "AXMenuBar")
+            for el in tree.elements(menu_bar):
                 if tree.text(el, "AXRole") != "AXMenuItem" or tree.text(el, "AXTitle") != menu_title:
                     continue
                 choices = {tree.text(child, "AXTitle"): child for menu in tree.children(el)
@@ -464,7 +471,7 @@ def call_control(action, contact):
         if action == "dial":
             buttons, menu_items = [], []
             chat_open = False
-            for el in tree.elements():
+            for el in tree.elements(skip_messages=True):
                 identifier = tree.text(el, "AXIdentifier")
                 desc = tree.text(el, "AXDescription").casefold()
                 if identifier == "NavigationBar_CallButton" and desc == "start voice call with " + name:
@@ -543,7 +550,8 @@ def _call_window(tree, window, name):
                 subtitles.update(labels - {""})
             else:
                 titles.update(labels - {""})
-        nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
+        if identifier not in {"ChatMessagesTableView", "ChatListView_TableView"}:
+            nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
     named_window = call_surface and name + " - whatsapp voice call" in titles
     if not (named_window or name in titles) or len(end_buttons) != 1:
         return None

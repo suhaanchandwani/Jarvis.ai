@@ -37,6 +37,22 @@ class WhatsAppReopenTests(unittest.TestCase):
         self.screen_locked = locked.start()
         self.addCleanup(locked.stop)
 
+    def test_verified_call_button_can_prepare_chat_with_no_composer(self):
+        class CallWindow(ChatWindow):
+            def elements(self, *, skip_messages):
+                assert skip_messages
+                return ("window", "heading", "chat", "call")
+
+            def text(self, element, attribute):
+                if element == "call":
+                    return {"AXRole": "AXButton", "AXIdentifier": "NavigationBar_CallButton",
+                            "AXDescription": "Start voice call with Example"}.get(attribute, "")
+                return super().text(element, attribute)
+
+        with patch.object(wa_access, "Tree", return_value=CallWindow(True)), \
+             patch.object(wa_access.subprocess, "check_output", return_value=b"42"):
+            self.assertEqual(wa_access.send("Example", "", Mock(), for_call=True), "ready Example")
+
     def test_quit_whatsapp_is_launched_before_chat_preparation(self):
         with patch.object(whatsapp, "_whatsapp_pid", side_effect=[0, 42]), \
              patch.object(whatsapp, "mac_run", return_value=Mock(returncode=0)) as open_app, \

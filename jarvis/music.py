@@ -32,7 +32,7 @@ _FIND_LIST = r'''
 on findList(wanted)
     tell application "Music"
         try
-            return playlist wanted
+            if exists playlist wanted then return playlist wanted
         end try
         repeat with p in playlists
             if (name of p as string) is wanted then return p
@@ -109,11 +109,10 @@ on run argv
         if targetPlaylist is missing value then return "NO_PLAYLIST"
         set trackNames to name of every track of targetPlaylist
         set trackArtists to artist of every track of targetPlaylist
-        set trackNumbers to track number of every track of targetPlaylist
         set trackCount to count of trackNames
         set out to ""
         repeat with i from 1 to trackCount
-            set out to out & i & tab & (item i of trackNames as string) & tab & (item i of trackArtists as string) & tab & (item i of trackNumbers as integer) & linefeed
+            set out to out & i & tab & (item i of trackNames as string) & tab & (item i of trackArtists as string) & linefeed
         end repeat
         return out
     end tell
@@ -398,8 +397,11 @@ def _track_score(name: str, artist: str, title: str, want_artist: str) -> int:
     if len(nt) >= 8 and len(nn) < int(len(nt) * 0.72):
         return -1
     score = -1
+    base = re.sub(r"\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^)\]]+[)\]]\s*$", "", name, flags=re.I)
     if nn == nt:
         score = 100
+    elif _fold_title(base) == nt:
+        score = 99
     else:
         ratio = difflib.SequenceMatcher(None, nn, nt).ratio()
         q_words, n_words = _title_words(title), _title_words(name)
@@ -845,12 +847,14 @@ on run argv
             set view of front browser window to targetPlaylist
         end try
         set chosen to track idx of targetPlaylist
+        if (name of chosen as string) is not (item 3 of argv) or (artist of chosen as string) is not (item 4 of argv) then return "BAD_SELECTION"
         set wantedName to name of chosen as string
         set who to artist of chosen as string
         reveal chosen
         delay 0.35
         set selName to ""
         try
+            if (artist of item 1 of selection as string) is not who then return "BAD_SELECTION"
             set selName to name of item 1 of selection as string
         end try
         if selName is not wantedName then return "BAD_SELECTION"
@@ -912,9 +916,15 @@ end tell
     return (text or "").strip() if ok else ""
 
 
+class _FavouritesReadError(RuntimeError):
+    """Music failed to read the playlist, so catalog fallback would be speculative."""
+
+
 def _best_in_playlist(plist: str, title: str, artist: str):
     ok, text = osascript(_LIST_PLAYLIST, args=[plist], timeout=90)
-    if not ok or not text or text in {"NO_PLAYLIST", ""}:
+    if not ok and plist in _FAV_NAMES:
+        raise _FavouritesReadError("I couldn't read Favourite Songs in Apple Music. Please try again.")
+    if not ok or not text or text == "NO_PLAYLIST":
         return None
     best = None
     best_s = 89
@@ -954,7 +964,7 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
 
 
 def _start_playlist_row(plist: str, idx: int, name: str, art: str, suffix: str) -> str:
-    ok, started = osascript(_PLAY_ROW, args=[plist, str(idx)], timeout=30)
+    ok, started = osascript(_PLAY_ROW, args=[plist, str(idx), name, art], timeout=30)
     if ok and (started or "").strip() == "REVEALED":
         from . import keys
         try:
@@ -988,20 +998,22 @@ def _play_in_favourites(title: str, artist: str, favourites) -> str:
     return ""
 
 
-def _selection_is(name: str) -> bool:
+def _selection_is(name: str, artist: str) -> bool:
     for _ in range(4):
         ok, text = osascript(
             '''
 tell application "Music"
     try
-        return name of item 1 of selection as string
+        set selectedTrack to item 1 of selection
+        return (name of selectedTrack as string) & tab & (artist of selectedTrack as string)
     end try
     return ""
 end tell
 ''',
             timeout=6,
         )
-        if ok and _titles_match(name, (text or "").strip()):
+        selected, _, selected_artist = (text or "").partition("\t")
+        if ok and selected.casefold() == name.casefold() and selected_artist.casefold() == artist.casefold():
             return True
         time.sleep(0.15)
     return False
@@ -1012,7 +1024,7 @@ def _queue_named(name: str, art: str, prefer_next: bool = True) -> str:
     from . import keys
 
     who = f"{name} by {art}" if art else name
-    if not _selection_is(name):
+    if not _selection_is(name, art):
         return f"I couldn't select {who} in Music."
     result = keys.ask("play-next" if prefer_next else "add-queue", timeout=12)
     if result in {"disabled", "missing", "unavailable"} and art:
@@ -1079,13 +1091,10 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     heard = f"{title} by {artist}" if artist else title
     if not title:
         return "I didn't catch a song name."
-    lists = []
+    lists = list(_favourite_names())
     current = _current_playlist()
-    if _keepable_playlist(current):
+    if _keepable_playlist(current) and current not in lists and not _wants_favourites(query):
         lists.append(current)
-    for name in _favourite_names():
-        if name not in lists:
-            lists.append(name)
     for plist in lists:
         found = _best_in_playlist(plist, title, artist)
         if not found:
@@ -1093,6 +1102,9 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
         idx, name, art = found
         if _reveal_for_queue(plist, idx, name):
             return _queue_named(name, art, prefer_next=prefer_next)
+        return f"I found {name}, but could not select it for the queue."
+    if _wants_favourites(query):
+        return f"I couldn't find {heard} in your favourite songs."
     hit = _library_queue_hit(title, artist)
     if hit:
         found_name, found_art = hit
@@ -1153,18 +1165,15 @@ def _play_search(query: str, kind: str = "song") -> str:
     if _wants_favourites(query):
         return (_play_in_favourites(title, artist, _favourite_names())
                 or f"I couldn't find {heard} in your favourite songs.")
-    current = _current_playlist()
     favourites = _favourite_names()
-    hit = ""
-    if _keepable_playlist(current):
-        suffix = "from your favourite songs" if current in favourites else ""
-        hit = _play_in_playlist(current, title, artist, suffix)
-        if hit:
-            return hit
-    if favourites:
-        hit = _play_in_favourites(title, artist, (name for name in favourites if name != current))
+    hit = _play_in_favourites(title, artist, favourites)
     if hit:
         return hit
+    current = _current_playlist()
+    if _keepable_playlist(current) and current not in favourites:
+        hit = _play_in_playlist(current, title, artist, "")
+        if hit:
+            return hit
     hit = _play_library_search(title, artist)
     if hit:
         return hit
@@ -1237,17 +1246,21 @@ def control_music(action: str, query: str = "") -> str:
         ok2, now = osascript(_NOW)
         return now if ok2 else (text or "Done.")
     if action in ("add_to_queue", "queue", "play_next"):
-        return _add_to_queue(query, prefer_next=action == "play_next")
+        try:
+            return _add_to_queue(query, prefer_next=action == "play_next")
+        except _FavouritesReadError as error:
+            return str(error)
     if action in ("play_mix", "play_mood", "play_collection"):
         return _catalog_collection(query or "relaxing chill music")
-    if action in ("play_song", "play_artist", "play_album", "play_playlist", "search", "play_search"):
+    if action in ("play", "play_song", "play_artist", "play_album", "play_playlist", "search", "play_search"):
         kind = {
             "play_song": "song",
             "play_artist": "artist",
             "play_album": "album",
             "play_playlist": "playlist",
         }.get(action, "song")
-        return _play_search(query, kind)
-    if action == "play" and query:
-        return _play_search(query, "song")
+        try:
+            return _play_search(query, kind)
+        except _FavouritesReadError as error:
+            return str(error)
     return f"Unknown music action {action}."

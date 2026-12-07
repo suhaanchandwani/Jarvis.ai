@@ -302,7 +302,7 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
     locked_message = "Unlock your Mac so Jarvis can use the WhatsApp chat window. The message wasn't sent."
     status = request("")
     if status == "screen locked":
-        return locked_message
+        return "Unlock your Mac so Jarvis can place the WhatsApp call." if for_call else locked_message
     if for_call and status.startswith("ready "):
         return status
     if status != "ready":

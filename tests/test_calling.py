@@ -28,6 +28,31 @@ class CallTests(unittest.TestCase):
             number.assert_called_once_with("Example", "", person=exact, search_first=False)
             dial.assert_called_once_with("dial", "Example")
 
+    def test_alert_warms_voice_during_chat_lookup_and_closes_it_on_failure(self):
+        events = []
+        from contextlib import contextmanager
+
+        @contextmanager
+        def warm(output):
+            events.append(("warm", output))
+            try:
+                yield Mock()
+            finally:
+                events.append(("close", output))
+
+        def lookup(contact, name, family):
+            events.append(("lookup", name))
+            return None, "No verified chat"
+
+        with patch.object(calling, "focus_active", return_value=False), \
+             patch.object(calling, "_load_saved", return_value={}), \
+             patch.object(calling, "_alert_devices", return_value=[("Mic", "Output")]), \
+             patch.object(calling.tts, "kokoro_output", warm), \
+             patch.object(calling, "_prepare_chat", lookup), \
+             patch.object(calling, "_control", side_effect=AssertionError("unexpected dial")):
+            self.assertEqual(calling.place("Example", "Hello"), "No verified chat")
+        self.assertEqual(events, [("warm", "Output"), ("lookup", "Example"), ("close", "Output")])
+
     def test_explicit_commands(self):
         self.assertEqual(intent.parse("Hey Jarvis, call Mum on WhatsApp"), ("_call", {"contact": "Mum"}))
         self.assertEqual(intent.parse("alert Pops to come downstairs"),
@@ -116,7 +141,8 @@ class CallTests(unittest.TestCase):
     @patch.object(calling.whatsapp, "_named_chat", return_value="ready")
     @patch.object(calling, "_alert_devices", return_value=[("BlackHole 2ch", "BlackHole 2ch")])
     def test_driver_visible_only_to_macos_does_not_dial(self, *_):
-        with patch.object(calling, "_control", return_value="unavailable") as control:
+        with patch.object(calling.tts, "kokoro_output"), \
+             patch.object(calling, "_control", return_value="unavailable") as control:
             self.assertIn("WhatsApp cannot select", calling.place("Example", "Come downstairs"))
         control.assert_called_once_with("route", "BlackHole 2ch")
 

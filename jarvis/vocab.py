@@ -27,12 +27,7 @@ _PHONETIC = [
 _CONTACT_NAMES = r'''
 function run() {
   const Contacts = Application("Contacts");
-  const people = Contacts.people();
-  const names = [];
-  for (let i = 0; i < people.length; i++) {
-    try { names.push(String(people[i].name() || "")); } catch (e) {}
-  }
-  return names.join("\n");
+  return Contacts.people.name().filter(Boolean).join("\n");
 }
 '''
 
@@ -79,6 +74,8 @@ def correct(text: str) -> str:
         out = re.sub(pattern, name, out, flags=re.I)
     for rx, name in _PHONETIC:
         out = rx.sub(name, out)
+    if re.match(r"^(?:(?:hey )?jarvis[, ]+)?(?:(?:could|can|would) you )?(?:please )?(?:play|put on|queue)\b", out, re.I):
+        return _collapse_play(out)
     firsts = []
     fulls = []
     for n in contact_names():
