@@ -3,9 +3,7 @@ import difflib
 import re
 from . import config
 from .intent import is_track_navigation
-from .mac import osascript
 
-_NAME_CACHE = None
 _STOP = {
     "message", "text", "imessage", "sms", "send", "play", "pause", "that", "saying",
     "please", "tell", "the", "my", "to", "a", "on", "and", "hi", "hello", "hey",
@@ -24,40 +22,16 @@ _PHONETIC = [
     (re.compile(r"\bgimat\b", re.I), "gym at"),
 ]
 
-_CONTACT_NAMES = r'''
-function run() {
-  const Contacts = Application("Contacts");
-  return Contacts.people.name().filter(Boolean).join("\n");
-}
-'''
-
-
 def contact_names():
-    global _NAME_CACHE
-    if _NAME_CACHE is not None:
-        return _NAME_CACHE
-    names = {"Mum"}
-    try:
-        from .messages import _load_saved
-        saved = _load_saved()
-        names.update(saved.keys())
-        for v in saved.values():
-            names.add(v)
-            names.add(v.split()[0])
-    except Exception:
-        pass
-    try:
-        ok, text = osascript(_CONTACT_NAMES, timeout=40, language="JavaScript")
-        if ok and text:
-            for n in text.splitlines():
-                n = n.strip()
-                if n:
-                    names.add(n)
-                    names.add(n.split()[0])
-    except Exception:
-        pass
-    _NAME_CACHE = sorted({n for n in names if n}, key=len, reverse=True)
-    return _NAME_CACHE
+    """Use local aliases for speech correction without opening macOS Contacts."""
+    from .messages import _load_saved
+
+    saved = _load_saved()
+    names = {"Mum", "Pops", *saved, *config.LOCAL.get("exact_chat_names", [])}
+    for value in saved.values():
+        if any(char.isalpha() for char in value) and "@" not in value:
+            names.update((value, value.split()[0]))
+    return sorted(names, key=lambda name: (-len(name), name))
 
 
 def whisper_prompt():

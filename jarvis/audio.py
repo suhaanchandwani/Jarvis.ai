@@ -33,17 +33,12 @@ def microphone_authorization():
         return None
 
 
-def input_device():
-    """A real microphone, or None when nothing is plugged in.
-
-    PortAudio's default is -1 on this Mac mini, and opening that raises
-    'Error querying device -1'. Microsoft Teams Audio is a virtual cable,
-    not a microphone.
-    """
+def input_devices():
+    """Try the system input first, followed by other physical inputs."""
     try:
         devices = list(sd.query_devices())
     except Exception:
-        return None
+        return []
     real = []
     for index, device in enumerate(devices):
         if device.get("max_input_channels", 0) < 1:
@@ -51,13 +46,8 @@ def input_device():
         if _VIRTUAL_INPUT.search(device.get("name") or ""):
             continue
         real.append(index)
-    if not real:
-        return None
-    default = sd.default.device
-    preferred = default[0] if isinstance(default, (list, tuple)) else default
-    if preferred in real:
-        return preferred
-    return real[0]
+    preferred = sd.default.device[0]
+    return sorted(real, key=lambda index: index != preferred)
 
 
 class Mic:
@@ -92,27 +82,38 @@ class Mic:
         authorized = microphone_authorization()
         if authorized != 3 and not (allow_prompt and authorized == 0):
             raise RuntimeError("microphone permission is off")
-        device = input_device()
-        if device is None:
+        devices = input_devices()
+        if not devices:
             self.missing = True
-            raise RuntimeError("no microphone is connected")
+            raise RuntimeError("no physical input was found in macOS Sound settings")
         self.missing = False
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
         last = None
-        for attempt in range(4):
+        for device in devices:
+            stream = None
             try:
-                sd.stop()
-                if attempt:
-                    time.sleep(0.3 * attempt)
-                self.stream = sd.InputStream(
+                stream = sd.InputStream(
                     device=device,
                     samplerate=config.SAMPLE_RATE, channels=1, dtype="int16",
                     blocksize=config.CHUNK, callback=self._callback)
-                self.stream.start()
-                return
-            except Exception as e:
-                last = e
-                print(f"Mic busy ({e}); retrying...")
+                stream.start()
+            except sd.PortAudioError as error:
+                last = error
+                if stream is not None:
+                    stream.close()
+                continue
+            self.stream = stream
+            return
         raise last
+
+    @property
+    def active(self):
+        try:
+            return self.stream is not None and self.stream.active
+        except sd.PortAudioError:
+            return False
 
     def close(self):
         self.stop.set()

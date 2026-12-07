@@ -14,12 +14,12 @@ class CallTests(unittest.TestCase):
         dial.assert_called_once_with("dial", "Example 😘")
 
     def test_failed_literal_chat_search_uses_only_exact_saved_contact(self):
-        exact = {"name": "Example"}
+        exact = {"name": "Example", "nickname": "", "phones": [], "emails": []}
         longer = {"name": "Example Longer"}
         with patch.object(calling, "focus_active", return_value=False), \
              patch.object(calling, "_load_saved", return_value={}), \
              patch.object(calling.whatsapp, "_named_chat", return_value="missing"), \
-             patch.object(calling.whatsapp, "_resolve", side_effect=[([longer], ""), ([longer, exact], "")]), \
+             patch.object(calling, "osascript", side_effect=[(True, longer["name"]), (True, longer["name"] + "\n" + exact["name"])]), \
              patch.object(calling.whatsapp, "_send_to", return_value="ready") as number, \
              patch.object(calling, "_control", return_value="pressed") as dial:
             self.assertIn("need a unique", calling.place("Example"))
@@ -27,6 +27,15 @@ class CallTests(unittest.TestCase):
             self.assertIn("Requested", calling.place("Example"))
             number.assert_called_once_with("Example", "", person=exact, search_first=False)
             dial.assert_called_once_with("dial", "Example")
+
+    def test_missing_chat_bounds_contacts_lookup_before_dial(self):
+        with patch.object(calling.whatsapp, "_named_chat", return_value="missing"), \
+             patch.object(calling, "osascript", return_value=(False, "timed out")) as lookup:
+            name, error = calling._prepare_chat("Example", "Example", ())
+        self.assertIsNone(name)
+        self.assertIn("Contacts did not respond", error)
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(lookup.call_args.kwargs["timeout"], 4)
 
     def test_alert_warms_voice_during_chat_lookup_and_closes_it_on_failure(self):
         events = []
@@ -65,9 +74,9 @@ class CallTests(unittest.TestCase):
     @patch.object(calling, "_load_saved", return_value={"mum": "Mum"})
     @patch.object(calling.whatsapp, "_named_chat", return_value="ambiguous chat")
     def test_mom_uses_unique_saved_contact_when_chats_share_name(self, lookup, *_):
-        person = {"name": "Mum"}
+        person = {"name": "Mum", "nickname": "", "phones": [], "emails": []}
         with patch.object(calling.whatsapp, "_EXACT_CHATS", set()), \
-             patch.object(calling.whatsapp, "_resolve", return_value=([person], "Mum")), \
+             patch.object(calling, "osascript", return_value=(True, "Mum")), \
              patch.object(calling.whatsapp, "_send_to", return_value="ready") as open_number, \
              patch.object(calling, "_control", return_value="pressed") as dial:
             self.assertIn("to Mum", calling.place("Mom"))

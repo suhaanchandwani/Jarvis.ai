@@ -6,7 +6,8 @@ import subprocess
 import time
 
 from . import keys, tts, whatsapp
-from .messages import FAMILY_ALIASES, _load_saved
+from .messages import FAMILY_ALIASES, _load_saved, _LOOKUP, _parse_hits
+from .mac import osascript
 from .routines import focus_active
 
 
@@ -79,8 +80,16 @@ def _prepare_chat(contact, name, family):
     if use_contact:
         # A literal WhatsApp name can also have an exact Contacts entry.
         # Resolve only that name, never a longer or fuzzy contact match.
-        people, _ = whatsapp._resolve(contact)
-        exact = [person for person in people if person["name"].casefold() == name.casefold()]
+        saved_target = _load_saved().get(contact.casefold(), "")
+        if len(whatsapp._phone_digits(saved_target)) >= 8 and not any(ch.isalpha() for ch in saved_target):
+            exact = [{"name": name, "phones": [saved_target]}]
+        else:
+            # The chat search has already run. One exact address-book lookup is
+            # enough here, without probing My Card and multiple spelling variants.
+            ok, rows = osascript(_LOOKUP, args=[name], timeout=4, language="JavaScript")
+            if not ok:
+                return None, "Contacts did not respond. Open the WhatsApp chat and try again."
+            exact = [person for person in _parse_hits(rows) if person["name"].casefold() == name.casefold()]
         if len(exact) == 1:
             ready = whatsapp._send_to(name, "", person=exact[0], search_first=False)
     if ready != "ready":

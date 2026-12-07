@@ -1,4 +1,9 @@
 import re
+import threading
+from pathlib import Path
+from functools import lru_cache
+from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 import numpy as np
 import mlx_whisper
 from . import config
@@ -27,11 +32,32 @@ def _use_metal():
         pass
 
 
+@lru_cache(maxsize=1)
+def _model_path(model):
+    if Path(model).is_dir():
+        return model
+    try:
+        cached = Path(snapshot_download(model, local_files_only=True))
+    except LocalEntryNotFoundError:
+        return model
+    if (cached / "config.json").is_file() and (cached / "weights.npz").is_file():
+        return str(cached)
+    return model
+
+
+_transcribe_lock = threading.Lock()
+
+
+def _transcribe(audio, **options):
+    with _transcribe_lock:
+        _use_metal()
+        return mlx_whisper.transcribe(audio, **options)
+
+
 def warmup():
-    _use_metal()
-    mlx_whisper.transcribe(
+    _transcribe(
         np.zeros(16000, dtype=np.float32),
-        path_or_hf_repo=config.WHISPER_MODEL,
+        path_or_hf_repo=_model_path(config.WHISPER_MODEL),
         language="en",
         temperature=0.0,
         without_timestamps=True,
@@ -47,9 +73,9 @@ def transcribe(audio_int16: np.ndarray, *, reply=False) -> str:
     if float(np.max(np.abs(audio_int16.astype(np.int32)))) < 400:
         return ""
     audio = audio_int16.astype(np.float32) / 32768.0
-    result = mlx_whisper.transcribe(
+    result = _transcribe(
         audio,
-        path_or_hf_repo=config.WHISPER_MODEL,
+        path_or_hf_repo=_model_path(config.WHISPER_MODEL),
         language="en",
         temperature=(0.0, 0.2, 0.4),
         without_timestamps=True,
@@ -89,9 +115,9 @@ def transcribe_barge(audio_int16: np.ndarray) -> str:
     if float(np.max(np.abs(audio_int16))) < 500:
         return ""
     audio = audio_int16.astype(np.float32) / 32768.0
-    result = mlx_whisper.transcribe(
+    result = _transcribe(
         audio,
-        path_or_hf_repo=config.WHISPER_MODEL,
+        path_or_hf_repo=_model_path(config.WHISPER_MODEL),
         language="en",
         temperature=0.0,
         fp16=True,

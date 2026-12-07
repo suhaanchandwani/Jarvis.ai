@@ -3,6 +3,7 @@ import os
 import signal
 import sys
 import threading
+import time
 
 import numpy as np
 
@@ -301,28 +302,33 @@ class Jarvis:
     # ---- loop -----------------------------------------------------------
     def run(self):
         threading.Thread(target=self.brain.warmup, daemon=True).start()
-        _call(warmup)
+        def warm_speech():
+            try:
+                warmup()
+            except Exception as exc:
+                print(f"Speech warm-up failed ({exc}). Will retry when needed.")
+
+        threading.Thread(target=warm_speech, daemon=True).start()
         hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
         print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
-        mic_ready = threading.Event()
-        mic_starting = threading.Lock()
+        next_mic_attempt = 0.0
 
         def start_microphone(allow_prompt=False):
-            if mic_ready.is_set() or not mic_starting.acquire(blocking=False):
+            nonlocal next_mic_attempt
+            next_mic_attempt = time.monotonic() + 5
+            if self.mic.active:
                 return
             try:
                 self.mic.start(allow_prompt=allow_prompt)
-                mic_ready.set()
+                print("Microphone stream started.")
             except Exception as exc:
                 print(f"Microphone unavailable ({exc}). Typed commands still work.")
                 if allow_prompt:
                     self.ui.emit(type="show", focus=True)
                     self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
-            finally:
-                mic_starting.release()
 
         if audio.microphone_authorization() == 3:
-            threading.Thread(target=start_microphone, daemon=True).start()
+            start_microphone()
         self.speaker.announce("Jarvis initialised.")
         self.mic.flush()
         try:
@@ -332,7 +338,12 @@ class Jarvis:
         from jarvis.auto_reply import poll as poll_auto_reply
         try:
             while not stop.is_set():
-                have_mic = mic_ready.is_set()
+                have_mic = self.mic.active
+                if not have_mic and time.monotonic() >= next_mic_attempt:
+                    next_mic_attempt = time.monotonic() + 5
+                    if audio.microphone_authorization() == 3:
+                        start_microphone()
+                        have_mic = self.mic.active
                 remote = phone_mod.poll()
                 if remote is not None:
                     text, result = remote
@@ -348,7 +359,12 @@ class Jarvis:
                     elif cmd["type"] == "screen":
                         self.on_screen(cmd.get("text") or "")
                     elif cmd["type"] == "enable_mic" or (cmd["type"] == "ptt" and not have_mic):
-                        threading.Thread(target=start_microphone, args=(True,), daemon=True).start()
+                        start_microphone(allow_prompt=True)
+                        if cmd["type"] == "ptt":
+                            if self.mic.active and self.ui.ptt_down.is_set():
+                                self.on_ptt()
+                            else:
+                                self.ui.state("idle")
                     elif cmd["type"] == "ptt" and self.ui.ptt_down.is_set():
                         self.on_ptt()
                     continue

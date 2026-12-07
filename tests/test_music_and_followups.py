@@ -11,6 +11,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(call.call_args.args[0], "check_whatsapp")
         self.assertEqual(intent.handle("ping"), "Pong.")
 
+    def test_saved_speech_names_require_no_contacts_automation(self):
+        with patch("jarvis.messages._load_saved", return_value={"alex": "Alex Example"}), \
+             patch("jarvis.mac.osascript", side_effect=AssertionError("Contacts automation")):
+            self.assertIn("Alex Example", vocab.contact_names())
+            self.assertEqual(vocab.correct("What is the weather?"), "What is the weather?")
+
     def test_previous_song_skips_title_correction(self):
         with patch.object(music, "closest_title", side_effect=AssertionError("title search")):
             self.assertEqual(vocab.correct("play the previous song"), "play the previous song")
