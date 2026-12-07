@@ -62,6 +62,52 @@ class CallTests(unittest.TestCase):
             self.assertEqual(calling.place("Example", "Hello"), "No verified chat")
         self.assertEqual(events, [("warm", "Output"), ("lookup", "Example"), ("close", "Output")])
 
+    def test_natural_alert_question_and_instruction(self):
+        for words in ("alert Example where is he", "alert Example and ask him where he is"):
+            self.assertEqual(intent.parse(words),
+                             ("_call", {"contact": "Example", "announcement": "Where are you?"}))
+        self.assertEqual(intent.parse("alert Example and tell him to come downstairs"),
+                         ("_call", {"contact": "Example", "announcement": "Please come downstairs"}))
+
+    def test_alert_exits_early_if_whatsapp_never_opens_a_call_window(self):
+        voice = Mock()
+        with patch.object(calling, "_control", return_value="unavailable") as control, \
+             patch.object(calling.time, "sleep"):
+            self.assertIn("did not open", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
+        self.assertEqual(control.call_count, 12)
+        voice.say.assert_not_called()
+
+    def test_verified_chat_prefers_voice_call_menu(self):
+        from jarvis import wa_access
+
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.elements.return_value = ("toolbar", "chat", "menu")
+        values = {
+            ("toolbar", "AXIdentifier"): "NavigationBar_CallButton",
+            ("toolbar", "AXDescription"): "Start voice call with Example",
+            ("chat", "AXIdentifier"): "ChatMessagesTableView",
+            ("chat", "AXDescription"): "Messages in chat with Example",
+            ("menu", "AXIdentifier"): "voice_call",
+            ("menu", "AXRole"): "AXMenuItem",
+        }
+        tree.text.side_effect = lambda element, key: values.get((element, key), "")
+        with patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(wa_access, "_boolean_value", return_value=True), \
+             patch.object(wa_access, "screen_locked", return_value=False), \
+             patch("jarvis.whatsapp._whatsapp_pid", return_value=42), \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertEqual(wa_access.call_control("dial", "Example"), "pressed")
+        self.assertEqual(press.call_args.args[0], "menu")
+
+    def test_disappearing_ringing_window_reports_ended_without_speech(self):
+        voice = Mock()
+        with patch.object(calling, "_control", side_effect=["waiting", "unavailable", "unavailable", "unavailable"]), \
+             patch.object(calling.time, "sleep"):
+            self.assertIn("ended before", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
+        voice.say.assert_not_called()
+
     def test_explicit_commands(self):
         self.assertEqual(intent.parse("Hey Jarvis, call Mum on WhatsApp"), ("_call", {"contact": "Mum"}))
         self.assertEqual(intent.parse("alert Pops to come downstairs"),
@@ -175,6 +221,13 @@ class CallTests(unittest.TestCase):
         self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "unknown", "mic", None))
         values["participant", "AXDescription"] = "Example is speaking"
         self.assertEqual(wa_access._call_window(tree, "window", "example"), ("leave", "connected", "mic", None))
+        self.assertEqual(wa_access._call_window(tree, "window", "example 😘")[1], "connected")
+        values["participant", "AXDescription"] = ""
+        values["surface", "AXIdentifier"] = "CallUI_HeaderViewSubtitle"
+        values["surface", "AXValue"] = "Elapsed time 0:15"
+        self.assertEqual(wa_access._call_window(tree, "window", "example 😘")[1], "connected")
+        values["surface", "AXValue"] = "Call ended"
+        self.assertEqual(wa_access._call_window(tree, "window", "example")[1], "ended")
         self.assertIsNone(wa_access._call_window(tree, "window", "different"))
 
     def test_mac_lock_while_ringing_reports_cause_and_skips_speech(self):

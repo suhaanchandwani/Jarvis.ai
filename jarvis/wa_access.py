@@ -482,7 +482,9 @@ def call_control(action, contact):
                     enabled = tree.attr(el, "AXEnabled")
                     if enabled and _boolean_value(enabled):
                         menu_items.append(el)
-            options = menu_items if chat_open and menu_items else buttons
+            # The toolbar can accept AXPress without opening a call window.
+            # Prefer the actual Voice Call menu command for the verified chat.
+            options = menu_items if chat_open and len(menu_items) == 1 else buttons
             if len(options) == 1 and press(options[0], attributes["AXPress"]) == 0:
                 return "pressed"
             return "unavailable"
@@ -490,8 +492,12 @@ def call_control(action, contact):
             return "unavailable"
         candidates = []
         windows = tree.attr(tree.app, "AXWindows")
-        for index in range(count(windows) if windows else 0):
-            candidate = _call_window(tree, item(windows, index), name)
+        roots = [item(windows, index) for index in range(count(windows) if windows else 0)]
+        for child in tree.children(tree.app):
+            if tree.text(child, "AXRole") == "AXWindow" and not any(equal(child, root) for root in roots):
+                roots.append(child)
+        for root in roots:
+            candidate = _call_window(tree, root, name)
             if candidate:
                 candidates.append(candidate)
         if len(candidates) != 1:
@@ -519,7 +525,8 @@ def call_control(action, contact):
 _CALL_END_BUTTONS = {"CallUI_EndCallButton", "CallUI_EndButton", "VoiceCall_RootHeader_EndCallButton"}
 _CALL_TITLE = {"CallUI_HeaderViewHeaderLabel", "CallUI_HeaderViewTitle"}
 _CALL_SUBTITLE = "CallUI_HeaderViewSubtitle"
-_CALL_CLOCK = re.compile(r"(?:\d+:)?\d{1,2}:[0-5]\d")
+_CALL_CLOCK = re.compile(r"(?<![\d:])(?:\d+:)?\d{1,2}:[0-5]\d(?![\d:])")
+_CALL_ENDED = re.compile(r"\b(?:call ended|declined|no answer|busy|call failed|unanswered|didn.t answer)\b", re.I)
 _CALL_WAITING = re.compile(r"\b(?:ringing|calling|connecting|reconnecting|waiting|on hold)\b", re.I)
 
 
@@ -528,16 +535,17 @@ def _call_window(tree, window, name):
     nodes = [window]
     end_buttons = []
     titles, subtitles = set(), set()
-    call_surface = participant = False
+    participant = False
     mute_button = unmute_button = None
+    target = _without_chat_suffix(name)
     for el in nodes:
         identifier = tree.text(el, "AXIdentifier")
         role = tree.text(el, "AXRole")
         desc = tree.text(el, "AXDescription").casefold()
-        call_surface |= identifier == "Calling_Window"
         if identifier == "CallUI_ParticipantAudioCell":
-            participant |= desc in {name, name + " is speaking", name + " is muted"}
-        if role == "AXButton" and desc in {"mute on", "turn on mic", "unmute"}:
+            label = re.sub(r" (?:is speaking|is muted)$", "", desc)
+            participant |= _without_chat_suffix(label) == target
+        if role == "AXButton" and desc in {"mute on", "turn on mic", "unmute", "unmute microphone"}:
             unmute_button = el
         if role == "AXButton" and desc in {"mute off", "turn off mic", "mute", "mute microphone"}:
             mute_button = el
@@ -552,12 +560,18 @@ def _call_window(tree, window, name):
                 titles.update(labels - {""})
         if identifier not in {"ChatMessagesTableView", "ChatListView_TableView"}:
             nodes.extend(tree.children(el)[:max(0, 500 - len(nodes))])
-    named_window = call_surface and name + " - whatsapp voice call" in titles
-    if not (named_window or name in titles) or len(end_buttons) != 1:
+    named_window = any(
+        title.endswith((" - whatsapp voice call", " – whatsapp voice call"))
+        and _without_chat_suffix(re.split(r" [-–] whatsapp voice call$", title)[0]) == target
+        for title in titles
+    )
+    if not (named_window or any(_without_chat_suffix(title) == target for title in titles)) or len(end_buttons) != 1:
         return None
-    if any(_CALL_WAITING.search(label) for label in subtitles):
+    if any(_CALL_ENDED.search(label) for label in subtitles):
+        status = "ended"
+    elif any(_CALL_WAITING.search(label) for label in subtitles):
         status = "waiting"
-    elif (named_window and participant) or any(label == "connected" or _CALL_CLOCK.fullmatch(label) for label in subtitles):
+    elif (named_window and participant) or any(label == "connected" or _CALL_CLOCK.search(label) for label in subtitles):
         status = "connected"
     else:
         status = "unknown"

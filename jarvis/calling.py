@@ -147,7 +147,11 @@ def _listen_reply(name, mic, output):
         if not route.startswith("device "):
             return None
         previous = route[len("device "):]
-        if _control("speaker_selected", output) != "selected":
+        for _ in range(4):
+            if _control("speaker_selected", output) == "selected":
+                break
+            time.sleep(0.1)
+        else:
             return None
         rate = int(sd.query_devices(mic, "input")["default_samplerate"])
         with sd.InputStream(device=mic, samplerate=rate, channels=1, dtype="int16") as stream:
@@ -172,12 +176,25 @@ def _listen_reply(name, mic, output):
 
 def _announce(name, announcement, mic, voice, *, output):
     deadline = time.monotonic() + 45
+    saw_window = saw_ringing = False
+    absent_polls = 0
+    previous_status = None
     while time.monotonic() < deadline:
         status = _control("connected", name)
+        if status != previous_status:
+            print(f"WhatsApp alert call state: {status}", flush=True)
+            previous_status = status
+        saw_window |= status in {"waiting", "unknown", "connected", "ended"}
+        saw_ringing |= status == "waiting"
+        absent_polls = absent_polls + 1 if status == "unavailable" else 0
+        if status == "ended" or (saw_ringing and absent_polls >= 3):
+            return f"The call to {name} ended before I could speak the alert."
         if status == "locked":
             return "Your Mac locked during the call. Unlock it and check WhatsApp. The alert wasn't spoken."
         if status == "connected":
             break
+        if not saw_window and absent_polls >= 12:
+            return f"WhatsApp did not open a verifiable call window for {name}. The alert wasn't spoken."
         time.sleep(0.75)
     else:
         ended = _control("end", name)

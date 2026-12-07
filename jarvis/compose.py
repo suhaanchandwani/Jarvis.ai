@@ -60,7 +60,7 @@ def _simple_question(topic: str) -> str:
         "is": "are", "was": "were", "has": "have", "does": "do",
     }.get(verb, verb) if subject == "you" else verb
     if verb in {"am", "are", "is", "was", "were", "can", "could", "will", "would", "should"}:
-        if not rest:
+        if not rest and not (prefix and verb in {"am", "are", "is", "was", "were"}):
             return ""
     elif verb in {"has", "have", "had"}:
         if not rest or not re.match(
@@ -73,7 +73,7 @@ def _simple_question(topic: str) -> str:
         rest = " ".join(part for part in (_PAST_VERBS[verb], rest) if part)
     else:
         return ""
-    draft = f"{prefix}{auxiliary} {subject} {rest}?"
+    draft = prefix + " ".join(part for part in (auxiliary, subject, rest) if part) + "?"
     return draft[0].upper() + draft[1:]
 
 

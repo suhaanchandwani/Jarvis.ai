@@ -585,21 +585,40 @@ def _parse_desk(low: str):
 def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
     direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
-    alert = re.fullmatch(r"alert\s+(.+?)\s+(to|that|saying)\s+(.+)", direct, re.I)
+    alert = re.fullmatch(
+        r"alert\s+(.+?)(?:(?:\s+(to|that|saying|and say|and tell|and ask|asking)\s+|:\s*)(.+)"
+        r"|\s+((?:where|when|why|what|how|whether|if)\b.+))",
+        direct, re.I,
+    )
     if alert:
-        name, connector, body = alert.groups()
+        name, connector, body, question = alert.groups()
+        connector = (connector or "saying").lower()
+        name = name.strip(" ,")
         if name.casefold() in {"him", "her", "them"}:
             name = _recent_contact()
             if not name:
                 return "_say", {"text": "Who should I alert?"}
-        connector = connector.lower()
-        body = _direct_message(body, connector)
-        if connector == "to" and not body.casefold().startswith("please "):
-            body = "Please " + body
-        announcement = body
+        body = body or question
+        if question or connector in {"and ask", "asking"} or (connector == "to" and re.match(r"ask\b", body, re.I)):
+            from .compose import _simple_question
+
+            topic = re.sub(r"^(?:ask\s+)?(?:him|her|them)\s+|^ask\s+", "", body, flags=re.I)
+            # Turn a direct third-person question into the clause form used by
+            # the question formatter, so the recipient hears "Where are you?"
+            topic = re.sub(
+                r"^((?:where|when|why|what|how)\s+)(is|was|can|could|will|would|should)\s+(he|she|they|you)\b",
+                r"\1\3 \2", topic, flags=re.I,
+            )
+            announcement = _simple_question(topic) or topic.rstrip(".?") + "?"
+        else:
+            if connector == "and tell":
+                connector = "to"
+            announcement = _direct_message(body, connector)
+            if connector == "to" and not announcement.casefold().startswith("please "):
+                announcement = "Please " + announcement
         return "_call", {"contact": name, "announcement": announcement}
     if re.match(r"^alert(?:\s|$)", direct, re.I):
-        return "_say", {"text": "Who should I alert, and what should I say?"}
+        return "_say", {"text": "Say who to alert and what I should say, for example: Alert Mum to call me."}
     dial = re.fullmatch(r"(?:whatsapp\s+)?call\s+(.+?)(?:\s+on whatsapp)?", direct, re.I)
     if dial:
         return "_call", {"contact": dial[1]}
