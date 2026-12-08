@@ -52,6 +52,31 @@ class WhatsAppWordingTests(unittest.TestCase):
         self.assertEqual(args["body"], "where are you?")
         self.assertNotIn("style_question", args)
 
+    def test_picture_in_group_question_is_sent_as_text(self):
+        command = "Ask the 4 group if they want to see a picture of Akash at 7.55pm because I'm meeting him at 7.55pm."
+        tool, args = intent.parse(command)
+        self.assertEqual(tool, "check_whatsapp")
+        self.assertTrue(args["style_question"])
+        self.assertNotIn("image", args)
+        with patch("jarvis.routines.focus_active", return_value=False), \
+             patch.object(compose.chat_style, "profile", return_value={}), \
+             patch.object(whatsapp, "_send_image_to") as image, \
+             patch.object(whatsapp, "_send_phrase", return_value="sent") as send:
+            self.assertEqual(whatsapp.check_whatsapp(**args), "sent")
+        send.assert_called_once_with(
+            "the 4 group", "Do you want to see a picture of Akash at 7.55pm because I'm meeting him at 7.55pm?"
+        )
+        image.assert_not_called()
+
+    def test_explicit_attachment_still_uses_image_path(self):
+        name, args = intent.parse("send a picture of a cat to Alex")
+        self.assertEqual(name, "check_whatsapp")
+        self.assertEqual(args["image"], "cat")
+        with patch("jarvis.routines.focus_active", return_value=False), \
+             patch.object(whatsapp, "_send_image_to") as image:
+            whatsapp.check_whatsapp(**args)
+        image.assert_called_once_with("Alex", "cat", caption="")
+
     def test_failed_question_draft_does_not_send(self):
         with patch("jarvis.routines.focus_active", return_value=False), \
              patch.object(compose, "write_message", return_value=""), \

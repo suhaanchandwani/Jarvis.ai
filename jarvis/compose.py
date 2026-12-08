@@ -68,6 +68,9 @@ def _simple_question(topic: str) -> str:
             rest, re.I,
         ):
             return ""
+    elif verb in {"want", "wants"} and rest:
+        auxiliary = "do" if subject == "you" else "does"
+        rest = "want " + rest
     elif verb in _PAST_VERBS:
         auxiliary = "did"
         rest = " ".join(part for part in (_PAST_VERBS[verb], rest) if part)

@@ -625,17 +625,29 @@ def parse(text: str):
     if re.match(r"^alert(?:\s|$)", direct, re.I):
         return "_say", {"text": "Say who to alert and what I should say, for example: Alert Mum to call me."}
     group_message = re.fullmatch(
-        r"(?:message|text|whatsapp|tell)\s+(.+?\s+group(?: chat)?)(?:\s+(.+))?", direct, re.I,
+        r"(message|text|whatsapp|tell|ask)\s+(.+?\s+group(?: chat)?)(?:\s+(.+))?", direct, re.I,
     )
-    if group_message and not wants_apple_messages(direct):
-        group, body = group_message.groups()
+    if group_message and not wants_apple_messages(direct) and not re.search(
+        r"\b(?:if|whether|when|where|why|what|who|how|saying|that)\b", group_message[2], re.I,
+    ):
+        verb, group, body = group_message.groups()
         if not body:
             return "_say", {"text": f"What should I say in {group}?"}
-        if direct.casefold().startswith("tell ") and re.match(r"to\s+", body, re.I):
+        if verb.casefold() in {"message", "text", "whatsapp"}:
+            attachment = re.fullmatch(rf"(?:a |an |the |some )?(?:{_IMG}) of (.+)", body, re.I)
+            if attachment:
+                return "check_whatsapp", {"action": "send", "contact": group, "image": attachment[1]}
+        if verb.casefold() == "tell" and re.match(r"to\s+", body, re.I):
             body = _direct_message(re.sub(r"^to\s+", "", body, flags=re.I), "to")
         body = re.sub(r"^that\s+", "", _scrub_body(body), flags=re.I)
         if body:
-            return "check_whatsapp", {"action": "send", "contact": group, "body": body}
+            args = {"action": "send", "contact": group, "body": body}
+            if verb.casefold() == "ask":
+                if re.match(r"^(?:if|whether|who|what|where|when|why|how)\b", body, re.I):
+                    args["style_question"] = True
+                else:
+                    args["body"] = body.rstrip("?") + "?"
+            return "check_whatsapp", args
     dial = re.fullmatch(r"(?:whatsapp\s+)?call\s+(.+?)(?:\s+on whatsapp)?", direct, re.I)
     if dial:
         return "_call", {"contact": dial[1]}
@@ -809,12 +821,12 @@ def parse(text: str):
             args["contact"] = who
         return "check_whatsapp", args
 
-    who, photo = _extract_photo_send(t)
+    who, photo = ("", "") if re.match(r"^ask\b", t, re.I) else _extract_photo_send(t)
     if who and photo:
         args = {"action": "send", "contact": who, "image": photo}
         return "check_whatsapp", args
 
-    subject = _image_subject(t)
+    subject = "" if re.match(r"^ask\b", t, re.I) and _extract_who_body(t)[0] else _image_subject(t)
     if subject:
         return "show_image", {"query": subject}
 

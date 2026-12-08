@@ -331,11 +331,15 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
     return f"I couldn't verify the send to {name}. Check the chat before trying again."
 
 
-def _send_phrase(phrase: str, body: str) -> str:
-    group = re.fullmatch(
+def _explicit_group(phrase):
+    return re.fullmatch(
         r"(?:(?:the|my)\s+)?group(?: chat)?\s+(?:called\s+)?(.+)|(.+?)\s+group(?: chat)?",
         phrase.strip(), re.I,
     )
+
+
+def _send_phrase(phrase: str, body: str) -> str:
+    group = _explicit_group(phrase)
     if group:
         name = group[1] or group[2]
         result = _named_chat(name, body, require_group=True)
@@ -814,24 +818,8 @@ def check_whatsapp(action: str = "read", contact: str = "", body: str = "", imag
             if not body:
                 return "I couldn't write that, so I did not send it."
             intent_mod.remember_send(contact, body)
-        if not image and re.search(
-            r"\b(?:picture|photo|image|pic)s?\s+of\b",
-            body or "",
-            re.I,
-        ):
-            m = re.search(
-                r"(?:picture|photo|image|pic)s?\s+(?:of\s+)?(.+?)(?:\s+to\b|$)",
-                body,
-                re.I,
-            )
-            subject = (m.group(1) if m else body).strip(" .")
-            subject = re.sub(r"^(?:a|an|the|some)\s+", "", subject, flags=re.I).strip()
-            if subject:
-                return _send_image_to(contact, subject, caption="")
         if not body:
             return "What should I say?"
-        if re.fullmatch(r"(?:a |an |the )?(?:picture|photo|image|pic)s?", (body or "").strip(), re.I):
-            return "What picture should I send?"
         if style_question:
             from .compose import write_message
             from .intent import remember_send
@@ -840,7 +828,7 @@ def check_whatsapp(action: str = "read", contact: str = "", body: str = "", imag
             if not body:
                 return "I couldn't turn that into a clear question. Say exactly what you'd like me to send."
             remember_send(contact, body)
-        if follow_up:
+        if follow_up and not _explicit_group(contact):
             from . import auto_reply
             from .messages import _load_saved
             alias = _load_saved().get(contact.casefold(), contact)
