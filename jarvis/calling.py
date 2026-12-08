@@ -2,12 +2,15 @@
 from contextlib import contextmanager, ExitStack
 import json
 import os
+from pathlib import Path
 import subprocess
+import tempfile
 import time
+import wave
 
 from . import keys, tts, whatsapp
 from .messages import FAMILY_ALIASES, _load_saved, _LOOKUP, _parse_hits
-from .mac import osascript
+from .mac import osascript, run
 from .routines import focus_active
 
 
@@ -125,13 +128,59 @@ def _place_alert(name, announcement, routes, first_output, voice, resources):
         _control("restore", [mic, route[len("device "):]])
 
 
-def _listen_reply(name, mic, output):
-    """Record only incoming audio after silencing the outgoing loopback."""
-    import sounddevice as sd
+_REPLY_PATH = Path.home() / "Library" / "Application Support" / "Jarvis" / "last-alert-reply.wav"
+
+
+def _save_reply(frames, rate):
+    _REPLY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=_REPLY_PATH.parent, delete=False) as recording:
+        temporary = Path(recording.name)
+        try:
+            with wave.open(recording, "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                wav.writeframes(frames)
+            recording.flush()
+            temporary.replace(_REPLY_PATH)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _play_reply():
+    try:
+        played = run(["/usr/bin/afplay", str(_REPLY_PATH)], timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        played = False
+    return played
+
+
+def replay_reply():
+    if not _REPLY_PATH.is_file():
+        return "There is no saved alert reply yet."
+    if _play_reply():
+        return "That was the latest recorded alert reply."
+    return "I couldn't play the saved alert reply."
+
+
+def _transcribe_reply(frames, rate):
+    import numpy as np
     from .config import SAMPLE_RATE
+    from .stt import transcribe
+
+    samples = np.frombuffer(frames, dtype="<i2")
+    if rate != SAMPLE_RATE:
+        positions = np.arange(0, len(samples), rate / SAMPLE_RATE)
+        samples = np.interp(positions, np.arange(len(samples)), samples).astype(np.int16)
+    return transcribe(samples, reply=True)
+
+
+def _listen_reply(name, mic, output):
+    """Keep the original PCM, including any audio captured before a disconnect."""
+    import sounddevice as sd
 
     deadline = time.monotonic() + 5
     previous = ""
+    chunks = []
+    rate = None
     try:
         for _ in range(5):
             state = _control("mute", name)
@@ -154,24 +203,17 @@ def _listen_reply(name, mic, output):
         else:
             return None
         rate = int(sd.query_devices(mic, "input")["default_samplerate"])
-        with sd.InputStream(device=mic, samplerate=rate, channels=1, dtype="int16") as stream:
-            frames = max(0, int((deadline - time.monotonic()) * rate))
-            if not frames:
-                return None
-            audio, _ = stream.read(frames)
-        samples = audio[:, 0]
-        if rate == SAMPLE_RATE:
-            return samples
-        import numpy as np
-
-        positions = np.arange(0, len(samples), rate / SAMPLE_RATE)
-        return np.interp(positions, np.arange(len(samples)), samples).astype(np.int16)
+        with sd.RawInputStream(device=mic, samplerate=rate, channels=1, dtype="int16",
+                               callback=lambda data, *_: chunks.append(bytes(data))):
+            time.sleep(5)
     except (OSError, ValueError, sd.PortAudioError):
-        return None
+        pass
     finally:
         time.sleep(max(0, deadline - time.monotonic()))
         if previous:
             _control("speaker_restore", [output, previous])
+    frames = b"".join(chunks)
+    return (frames, rate) if frames.strip(b"\x00") else None
 
 
 def _announce(name, announcement, mic, voice, *, output):
@@ -237,11 +279,20 @@ def _announce(name, announcement, mic, voice, *, output):
         _control("end", name)
     if reply_audio is None:
         return f"I played your alert to {name}, but couldn't capture the reply audio."
-    from .stt import transcribe
+    frames, rate = reply_audio
     try:
-        reply = transcribe(reply_audio, reply=True)
+        _save_reply(frames, rate)
+        saved = True
+    except OSError:
+        saved = False
+    try:
+        reply = _transcribe_reply(frames, rate)
     except Exception:
-        return f"I played your alert to {name}, but couldn't transcribe the reply."
+        reply = ""
     if reply:
         return f'{name} replied, “{reply}”'
-    return f"I played your alert to {name} and didn't hear a clear reply in five seconds."
+    if saved and _play_reply():
+        return f"I played your alert to {name}. I couldn't make out the reply, so I played the recording."
+    if saved:
+        return f"I played your alert to {name}. I saved the unclear reply, but couldn't play it back."
+    return f"I played your alert to {name}, but couldn't transcribe or save the reply."

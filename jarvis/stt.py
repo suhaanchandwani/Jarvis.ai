@@ -101,6 +101,11 @@ def transcribe(audio_int16: np.ndarray, *, reply=False) -> str:
         no_speech = float(np.mean([s.get("no_speech_prob", 0.0) for s in segments]))
         if no_speech > 0.85:
             return ""
+        if reply and (
+            no_speech > 0.6
+            or any(s.get("avg_logprob", 0) < -1.0 for s in segments)
+        ):
+            return ""
     if reply:
         return text
     text = re.sub(r"^(hey |ok |okay |hi )?jarvis[,.]?\s*", "", text, flags=re.I)

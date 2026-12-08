@@ -163,10 +163,8 @@ class CallTests(unittest.TestCase):
         control.assert_called_with("restore", ["SokujiVirtualAudio", "Original Mic"])
 
     def test_answered_alert_plays_once_into_virtual_device(self):
-        from types import SimpleNamespace
-
         voice = Mock()
-        audio = object()
+        audio = (b"audio", 48000)
         events = []
         statuses = iter(["connected", "selected", "ready", "ended"])
 
@@ -174,15 +172,15 @@ class CallTests(unittest.TestCase):
             events.append(action)
             return next(statuses)
 
-        def transcribe(data, *, reply):
-            self.assertIs(data, audio)
-            self.assertTrue(reply)
+        def transcribe(*data):
+            self.assertEqual(data, audio)
             events.append("transcribe")
             return "Yes."
 
         with patch.object(calling, "_control", side_effect=control), \
              patch.object(calling, "_listen_reply", return_value=audio), \
-             patch.dict("sys.modules", {"jarvis.stt": SimpleNamespace(transcribe=transcribe)}):
+             patch.object(calling, "_save_reply"), \
+             patch.object(calling, "_transcribe_reply", side_effect=transcribe):
             self.assertEqual(calling._announce("Example", "Please come downstairs",
                                               "SokujiVirtualAudio", voice, output="Loopback"),
                              "Example replied, “Yes.”")
@@ -230,6 +228,27 @@ class CallTests(unittest.TestCase):
         self.assertEqual(wa_access._call_window(tree, "window", "example")[1], "ended")
         self.assertIsNone(wa_access._call_window(tree, "window", "different"))
 
+    def test_unclear_reply_is_saved_in_original_format_and_replayed(self):
+        import tempfile
+        import wave
+        from pathlib import Path
+
+        audio = (b"\x01\x00" * 480, 48000)
+        with tempfile.TemporaryDirectory() as temp:
+            recording = Path(temp) / "last-alert-reply.wav"
+            with patch.object(calling, "_REPLY_PATH", recording), \
+                 patch.object(calling, "_control", side_effect=["connected", "selected", "ready", "ended"]), \
+                 patch.object(calling, "_listen_reply", return_value=audio), \
+                 patch.object(calling, "_transcribe_reply", side_effect=RuntimeError), \
+                 patch.object(calling, "run", return_value=Mock(returncode=0)) as player:
+                self.assertIn("played the recording", calling._announce("Example", "Hi", "Mic", Mock(), output="Loopback"))
+                self.assertIn("latest recorded alert reply", intent.handle("play the last alert reply"))
+            with wave.open(str(recording), "rb") as wav:
+                self.assertEqual(wav.getframerate(), audio[1])
+                self.assertEqual(wav.readframes(wav.getnframes()), audio[0])
+            self.assertEqual(player.call_count, 2)
+            player.assert_called_with(["/usr/bin/afplay", str(recording)], timeout=10)
+
     def test_mac_lock_while_ringing_reports_cause_and_skips_speech(self):
         voice = Mock()
         with patch.object(calling, "_control", return_value="locked"):
@@ -240,11 +259,11 @@ class CallTests(unittest.TestCase):
     def test_unavailable_capture_still_leaves_five_seconds(self):
         from types import SimpleNamespace
 
-        device = SimpleNamespace(PortAudioError=OSError, InputStream=Mock())
+        device = SimpleNamespace(PortAudioError=OSError, RawInputStream=Mock())
         with patch.dict("sys.modules", {"sounddevice": device}), \
              patch.object(calling, "_control", return_value="unavailable"), \
              patch.object(calling.time, "monotonic", side_effect=[20, 20]), \
              patch.object(calling.time, "sleep") as sleep:
             self.assertIsNone(calling._listen_reply("Example", "Mic", "Loopback"))
         sleep.assert_called_once_with(5)
-        device.InputStream.assert_not_called()
+        device.RawInputStream.assert_not_called()
