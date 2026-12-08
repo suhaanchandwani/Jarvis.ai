@@ -119,6 +119,12 @@ class MusicVerificationTests(unittest.TestCase):
             call('queue-catalog ["Princess", null, true, "Drake"]', timeout=25),
         ])
 
+    def test_play_next_accepts_transcribed_foreground_phrase(self):
+        self.assertEqual(
+            intent.parse("Play Solar Eclipse next with Music in the front."),
+            ("control_music", {"action": "play_next", "query": "solar eclipse", "foreground": True}),
+        )
+
     def test_explicit_foreground_queue_restores_previous_app(self):
         with patch.object(music, "_open_music", return_value=True), \
              patch.object(music, "_front_app", side_effect=["com.apple.Safari", "com.apple.Music", "com.apple.Music"]), \

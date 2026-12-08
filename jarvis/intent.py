@@ -926,7 +926,7 @@ def parse(text: str):
         return "control_music", {"action": "previous"}
     if re.fullmatch(r"(what('?s| is) (this|playing|the song)|now playing)", low):
         return "control_music", {"action": "now_playing"}
-    queue_text = re.sub(r"\s+(?:with music in (?:the )?foreground|with music in front)$", "", low)
+    queue_text = re.sub(r"\s+(?:with music in (?:the )?(?:foreground|front))$", "", low)
     queue_options = {"foreground": True} if queue_text != low else {}
     queued = re.match(
         r"^(?:please |can you |could you )?(?:add|put|queue)\s+(.+?)\s+"
