@@ -206,6 +206,20 @@ class MusicVerificationTests(unittest.TestCase):
             self.assertEqual(key_helper._queue_catalog("Princess", None, False, "Drake"), "ok")
             self.assertEqual([item.args[0] for item in press.call_args_list], ["append"])
 
+    def test_revealed_music_row_skips_full_song_scan(self):
+        from jarvis import key_helper, wa_access
+
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.elements.side_effect = AssertionError("full library scan")
+        with patch("subprocess.check_output", return_value=b"42"), \
+             patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(key_helper, "_selected_music_more", return_value="verified_button"), \
+             patch.object(key_helper, "_queue_from_more", return_value="ok") as menu:
+            self.assertEqual(key_helper._queue_catalog("Princess", None, True, "Drake"), "ok")
+        menu.assert_called_once_with(tree, "verified_button", True)
+
     def test_more_click_never_uses_an_unrelated_menu(self):
         from jarvis import key_helper, wa_access
 

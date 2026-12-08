@@ -45,10 +45,12 @@ class ExistingCommandTests(unittest.TestCase):
         self.assertTrue(args["when"].endswith("T09:00"))
 
     def test_next_track_only_uses_music_transport(self):
-        with patch.object(music, "osascript", side_effect=[(True, ""), (True, "Playing Example")]) as script, \
+        with patch.object(music, "osascript", return_value=(True, "Playing Example")) as script, \
              patch.object(music, "_itunes_songs") as catalog:
             self.assertEqual(music.control_music("next"), "Playing Example")
-        self.assertEqual(script.call_args_list[0].args, ('tell application "Music" to next track',))
+        script.assert_called_once()
+        self.assertIn("next track", script.call_args.args[0])
+        self.assertIn("current track", script.call_args.args[0])
         catalog.assert_not_called()
 
 

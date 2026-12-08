@@ -153,7 +153,6 @@ _SIMPLE = {
     "pause": 'tell application "Music" to pause',
     "playpause": 'tell application "Music" to playpause',
     "stop": 'tell application "Music" to stop',
-    "next": 'tell application "Music" to next track',
     "previous": 'tell application "Music" to previous track',
     "shuffle_on": 'tell application "Music" to set shuffle enabled to true',
     "shuffle_off": 'tell application "Music" to set shuffle enabled to false',
@@ -1042,13 +1041,13 @@ on run argv
         end try
         set chosen to track idx of targetPlaylist
         reveal chosen
-        delay 0.45
-        set selName to ""
-        try
-            set selName to name of item 1 of selection as string
-        end try
-        if selName is not wantedName then return "BAD_SELECTION"
-        return "REVEALED"
+        repeat 4 times
+            try
+                if (name of item 1 of selection as string) is wantedName then return "REVEALED"
+            end try
+            delay 0.08
+        end repeat
+        return "BAD_SELECTION"
     end tell
 end run
 ''',
@@ -1082,24 +1081,25 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     heard = f"{title} by {artist}" if artist else title
     if not title:
         return "I didn't catch a song name."
-    lists = list(_favourite_names())
-    current = _current_playlist()
-    if _keepable_playlist(current) and current not in lists and not _wants_favourites(query):
-        lists.append(current)
     from . import keys
 
-    for plist in lists:
-        found = _best_in_playlist(plist, title, artist)
-        if not found:
-            continue
-        idx, name, art = found
+    favourites = _favourite_names()
+    candidates = ((plist, _best_in_playlist(plist, title, artist)) for plist in favourites)
+    found = next(((plist, track) for plist, track in candidates if track), None)
+    if not found:
+        if _wants_favourites(query):
+            return f"I couldn't find {heard} in your favourite songs."
+        current = _current_playlist()
+        if _keepable_playlist(current) and current not in favourites:
+            track = _best_in_playlist(current, title, artist)
+            if track:
+                found = current, track
+    if found:
+        plist, (idx, name, art) = found
         if not _reveal_for_queue(plist, idx, name) and keys.ask("music-browser", timeout=8) == "ok":
             _reveal_for_queue(plist, idx, name)
-        # The row helper independently verifies title and artist. Music's
-        # scripting selection can lag even when the exact row is visible.
+        # The row helper also verifies the title and artist independently.
         return _queue_named(name, art, prefer_next=prefer_next)
-    if _wants_favourites(query):
-        return f"I couldn't find {heard} in your favourite songs."
     hit = _library_queue_hit(title, artist)
     if hit:
         found_name, found_art = hit
@@ -1257,6 +1257,11 @@ def control_music(action: str, query: str = "", foreground: bool = False) -> str
         return _wait_playing() or "Music did not start playing."
     if action in ("favourites", "favorites", "favourite_songs", "favorite_songs"):
         return _play_favourites()
+    if action == "next":
+        # Send the transport action and read its result in the same process.
+        script = _NOW.replace('    if player state is stopped', '    next track\n    if player state is stopped', 1)
+        ok, text = osascript(script)
+        return text if ok else f"Music error: {text}"
     if action in _SIMPLE:
         ok, text = osascript(_SIMPLE[action])
         if not ok:

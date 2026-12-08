@@ -30,7 +30,7 @@ type_id = function(CF, "CFGetTypeID", ct.c_ulong, P)
 string_id = function(CF, "CFStringGetTypeID", ct.c_ulong)()
 read_string = function(CF, "CFStringGetCString", ct.c_bool, P, P, ct.c_long, ct.c_uint32)
 attributes = {n: create_string(None, n.encode(), 0x08000100) for n in (
-    "AXRole", "AXDescription", "AXValue", "AXChildren", "AXPress", "AXFocused", "AXTitle", "AXMenuBar", "AXMenuItemMarkChar", "AXEnabled", "AXIdentifier", "AXWindows", "AXExtrasMenuBar", "AXParent", "AXFocusedUIElement", "AXSubrole",
+    "AXRole", "AXDescription", "AXValue", "AXChildren", "AXPress", "AXFocused", "AXTitle", "AXMenuBar", "AXMenuItemMarkChar", "AXEnabled", "AXIdentifier", "AXWindows", "AXExtrasMenuBar", "AXParent", "AXFocusedUIElement", "AXSubrole", "AXSelectedRows", "AXFocusedWindow",
 )}
 
 

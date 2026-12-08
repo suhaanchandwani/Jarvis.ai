@@ -128,6 +128,32 @@ def _queue_from_more(tree, button, prefer_next):
     return "unavailable"
 
 
+def _selected_music_more(tree, title, artist):
+    """The revealed row is usually selected. Verify it before scanning the library."""
+    from jarvis.wa_access import count, item
+
+    window = tree.attr(tree.app, "AXFocusedWindow")
+    if not window:
+        return None
+    for table in tree.elements(window):
+        if tree.text(table, "AXIdentifier") != "trackTable":
+            continue
+        selected = tree.attr(table, "AXSelectedRows")
+        if not selected or count(selected) != 1:
+            return None
+        children = [el for cell in tree.children(item(selected, 0)) for el in tree.children(cell)]
+        if not _music_row_has_artist(tree, children, artist):
+            return None
+        if not any(tree.text(el, "AXRole") == "AXStaticText"
+                   and tree.text(el, "AXValue").rstrip(" \ufffc").casefold() == title.casefold()
+                   for el in children):
+            return None
+        buttons = [el for el in children if tree.text(el, "AXIdentifier") == "actionButton"
+                   and tree.text(el, "AXRole") == "AXButton" and tree.text(el, "AXDescription") == "More"]
+        return buttons[0] if len(buttons) == 1 else None
+    return None
+
+
 def _queue_catalog(title, number, prefer_next, artist=""):
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -142,6 +168,8 @@ def _queue_catalog(title, number, prefer_next, artist=""):
     deadline = time.monotonic() + (2 if artist else 10)
     while time.monotonic() < deadline:
         with Tree(pid) as tree:
+            if artist and (selected := _selected_music_more(tree, title, artist)):
+                return _queue_from_more(tree, selected, prefer_next)
             buttons = []
             for el in tree.elements():
                 if tree.text(el, "AXRole") != "AXStaticText":
