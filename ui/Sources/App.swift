@@ -166,7 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withAnimation(Model.spring) { model.setTimer(ends: ends, label: label) }
         case "focus":
             model.focusActive = ev["enabled"] as? Bool ?? false
+        case "mic_status":
+            if let status = ev["value"] as? String { model.micStatus = status }
+            updateStatusIcon(model.state)
         case "info":
+            if let status = ev["mic_status"] as? String { model.micStatus = status }
+            updateStatusIcon(model.state)
             if let llm = ev["llm"] as? String, !llm.isEmpty { model.llmName = llm }
             if let whisper = ev["whisper"] as? String, !whisper.isEmpty { model.whisperName = whisper }
             if let voice = ev["voice"] as? String, !voice.isEmpty { model.voiceName = voice }
@@ -466,9 +471,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .listening: name = "waveform.circle.fill"
         case .thinking, .transcribing: name = "ellipsis.circle.fill"
         case .speaking: name = "speaker.wave.2.circle.fill"
-        case .idle: name = model.timerLive ? "timer" : "waveform.circle"
+        case .idle:
+            if model.timerLive {
+                name = "timer"
+            } else {
+                name = model.micStatus == "Microphone ready" ? "mic.circle.fill" : "mic.slash.circle"
+            }
         }
-        guard let button = statusItem.button, button.image?.accessibilityDescription != name else { return }
+        guard let button = statusItem?.button else { return }
+        button.toolTip = "Jarvis is running · \(model.micStatus)"
+        button.setAccessibilityLabel("Jarvis is running. \(model.micStatus)")
+        guard button.image?.accessibilityDescription != name else { return }
         let img = NSImage(systemSymbolName: name, accessibilityDescription: name)
         img?.isTemplate = true
         button.image = img
@@ -476,8 +489,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.attributedTitle = NSAttributedString(string: " Jarvis", attributes: [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium, width: .expanded)
         ])
-        button.setAccessibilityLabel("Jarvis activity")
-        button.toolTip = "Jarvis activity · Right-click for permissions"
     }
 
     private func registerBundledFonts() {

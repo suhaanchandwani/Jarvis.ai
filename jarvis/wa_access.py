@@ -217,6 +217,9 @@ def _without_chat_suffix(name):
     return re.sub(r"[^\w]+$", "", name.casefold())
 
 
+_SPOKEN_DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+
+
 def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
@@ -230,6 +233,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
         return "message changed"
 
     opened = written = submitted = searched = False
+    search_started = None
     composer_focus_requested = False
     search_pressed = search_shortcut = backed_out = cleared_search = False
     reopened = requested_chats = False
@@ -241,7 +245,13 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
     for_call = for_call and not body and not linked_number
     target = contact.casefold()
     search_term = re.sub(r"^(?:the|my)\s+", "", contact, flags=re.I) if require_group else contact
-    match_targets = {_without_chat_suffix(target), _without_chat_suffix(search_term)} - {""}
+    group_searches = [search_term]
+    if require_group and search_term in "0123456789" and len(search_term) == 1:
+        group_searches.append(_SPOKEN_DIGITS[int(search_term)])
+    elif require_group and search_term.casefold() in _SPOKEN_DIGITS:
+        group_searches.append(str(_SPOKEN_DIGITS.index(search_term.casefold())))
+    match_targets = {_without_chat_suffix(candidate) for candidate in [target, *group_searches]} - {""}
+    search_index = 0
 
     def matches(name):
         return name.casefold() == target or (
@@ -404,6 +414,11 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 # keeps that conversation from opening. Verify through search.
                 opened, search_only, row_pressed_at = False, True, None
                 rows = []
+            if (searched and search_started is not None and not rows and not correct
+                    and search_index + 1 < len(group_searches) and time.monotonic() - search_started > 1.5):
+                search_index += 1
+                search_term = group_searches[search_index]
+                searched = search_pressed = search_shortcut = cleared_search = False
             if window and not linked_number and not correct and not opened and not rows and not searched:
                 if len(searches) == 1:
                     if not _write_field(tree, searches[0], pid, search_term, post, replace=True):
@@ -419,6 +434,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                         time.sleep(0.25)
                         continue
                     searched = True
+                    search_started = time.monotonic()
                 elif len(back_buttons) == 1 and not backed_out:
                     backed_out = True
                     press(back_buttons[0], attributes["AXPress"])

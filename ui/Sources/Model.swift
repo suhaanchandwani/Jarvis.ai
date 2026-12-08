@@ -10,6 +10,7 @@ final class Model: ObservableObject {
     static let spring = Animation.spring(response: 0.48, dampingFraction: 0.86)
 
     @Published var state: JState = .idle
+    @Published var micStatus = "Starting microphone"
     @Published var focusActive = false
     @Published var level: Double = 0
     @Published var input = ""

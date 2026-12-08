@@ -320,14 +320,18 @@ class Jarvis:
             if self.mic.active or not mic_starting.acquire(blocking=False):
                 return
 
+            self.ui.set_mic_status("Connecting microphone")
+
             def open_device():
                 try:
                     self.mic.start(allow_prompt=allow_prompt)
                     print("Microphone stream started.")
+                    self.ui.set_mic_status("Microphone ready")
                     if ptt and self.ui.ptt_down.is_set():
                         self.ui.commands.put({"type": "ptt"})
                 except Exception as exc:
                     print(f"Microphone unavailable ({exc}). Typed commands still work.")
+                    self.ui.set_mic_status("Microphone unavailable")
                     if allow_prompt:
                         self.ui.emit(type="show", focus=True)
                         self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
@@ -338,6 +342,8 @@ class Jarvis:
 
         if audio.microphone_authorization() == 3:
             start_microphone()
+        else:
+            self.ui.set_mic_status("Microphone permission needed")
         self.speaker.announce("Jarvis initialised.")
         self.mic.flush()
         try:

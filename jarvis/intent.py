@@ -625,13 +625,15 @@ def parse(text: str):
     if re.match(r"^alert(?:\s|$)", direct, re.I):
         return "_say", {"text": "Say who to alert and what I should say, for example: Alert Mum to call me."}
     group_message = re.fullmatch(
-        r"(?:message|text|whatsapp)\s+(.+?\s+group chat)(?:\s+(.+))?", direct, re.I,
+        r"(?:message|text|whatsapp|tell)\s+(.+?\s+group(?: chat)?)(?:\s+(.+))?", direct, re.I,
     )
     if group_message and not wants_apple_messages(direct):
         group, body = group_message.groups()
         if not body:
             return "_say", {"text": f"What should I say in {group}?"}
-        body = _scrub_body(body)
+        if direct.casefold().startswith("tell ") and re.match(r"to\s+", body, re.I):
+            body = _direct_message(re.sub(r"^to\s+", "", body, flags=re.I), "to")
+        body = re.sub(r"^that\s+", "", _scrub_body(body), flags=re.I)
         if body:
             return "check_whatsapp", {"action": "send", "contact": group, "body": body}
     dial = re.fullmatch(r"(?:whatsapp\s+)?call\s+(.+?)(?:\s+on whatsapp)?", direct, re.I)

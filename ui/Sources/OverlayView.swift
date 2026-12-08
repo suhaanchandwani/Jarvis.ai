@@ -445,12 +445,15 @@ struct ActivityPopover: View {
                 Text("Jarvis")
                     .font(jarvisWord(15, .medium))
                 Spacer()
-                Text(model.state.activityLabel)
+                Text(model.state == .idle ? "Running" : model.state.activityLabel)
                     .font(sfr(11, .medium))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.white.opacity(0.1), in: Capsule())
             }
+            Text(model.micStatus)
+                .font(sf(11, .medium))
+                .foregroundStyle(.secondary)
             if let end = model.timerEnds {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let remaining = end.timeIntervalSince(context.date)

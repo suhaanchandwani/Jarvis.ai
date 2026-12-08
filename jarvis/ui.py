@@ -45,6 +45,7 @@ class UI:
         self._srv = None
         self._proc = None
         self.port = 0
+        self.mic_status = "Starting microphone"
 
     # ---- lifecycle -----------------------------------------------------
     def start(self):
@@ -196,10 +197,15 @@ class UI:
         )
         self.emit(
             type="info",
+            mic_status=self.mic_status,
             llm=getattr(config, "LLM_MODEL", "qwen2.5:7b"),
             whisper=getattr(config, "WHISPER_MODEL", ""),
             voice=voice,
         )
+
+    def set_mic_status(self, value):
+        self.mic_status = value
+        self.emit(type="mic_status", value=value)
 
     def emit(self, **obj):
         if not self.enabled:
@@ -260,6 +266,7 @@ class NullUI:
     def emit_focus(self): ...
     def emit(self, **obj): ...
     def state(self, value): ...
+    def set_mic_status(self, value): ...
     def level(self, value): ...
 
     def next_command(self, timeout=0.0):

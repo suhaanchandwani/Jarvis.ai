@@ -102,6 +102,9 @@ class WhatsAppReopenTests(unittest.TestCase):
         self.assertEqual(intent.parse("message the Four group chat Hello everyone"),
                          ("check_whatsapp", {"action": "send", "contact": "the Four group chat",
                                              "body": "Hello everyone"}))
+        self.assertEqual(intent.parse("Tell the 4 group I am meeting Akash at 7.55 pm"),
+                         ("check_whatsapp", {"action": "send", "contact": "the 4 group",
+                                             "body": "I am meeting Akash at 7.55 pm"}))
         with patch.object(whatsapp, "_named_chat", return_value="sent") as named, \
              patch.object(whatsapp, "_resolve") as contacts:
             self.assertEqual(whatsapp._send_phrase("the Four group chat", "Hello"), "sent")
@@ -127,6 +130,7 @@ class WhatsAppReopenTests(unittest.TestCase):
              patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
              patch.object(wa_access, "_boolean_value", return_value=True) as enabled:
             self.assertEqual(wa_access.send("the Four", "", Mock(), require_group=True), "ready")
+            self.assertEqual(wa_access.send("the 4", "", Mock(), require_group=True), "ready")
             enabled.return_value = False
             self.assertNotEqual(wa_access.send("the Four", "", Mock(), require_group=True), "ready")
 

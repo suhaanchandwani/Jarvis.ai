@@ -60,10 +60,12 @@ class Mic:
         self.stream = None
         self._paused = False
         self.missing = False
+        self._last_frame = 0.0
 
     def _callback(self, indata, frames, time_info, status):
         if self.stop.is_set() or self._paused:
             return
+        self._last_frame = time.monotonic()
         chunk = indata[:, 0].copy()
         self._pre.append(chunk)
         try:
@@ -93,13 +95,19 @@ class Mic:
         last = None
         for device in devices:
             stream = None
+            self._last_frame = 0.0
             try:
                 stream = sd.InputStream(
                     device=device,
                     samplerate=config.SAMPLE_RATE, channels=1, dtype="int16",
                     blocksize=config.CHUNK, callback=self._callback)
                 stream.start()
-            except sd.PortAudioError as error:
+                deadline = time.monotonic() + 1.5
+                while not self._last_frame and not self.stop.is_set() and time.monotonic() < deadline:
+                    time.sleep(0.025)
+                if not self._last_frame:
+                    raise RuntimeError("the microphone opened but supplied no audio frames")
+            except (sd.PortAudioError, RuntimeError) as error:
                 last = error
                 if stream is not None:
                     stream.close()
@@ -111,7 +119,7 @@ class Mic:
     @property
     def active(self):
         try:
-            return self.stream is not None and self.stream.active
+            return self.stream is not None and self.stream.active and time.monotonic() - self._last_frame < 2.5
         except sd.PortAudioError:
             return False
 
