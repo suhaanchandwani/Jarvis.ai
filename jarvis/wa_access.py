@@ -122,7 +122,13 @@ def _message(value, contact):
     return ""
 
 
-def _outgoing_description(description, contact, body):
+def _outgoing_description(description, contact, body, *, group=False):
+    if group and re.fullmatch(
+        r"Your message, " + re.escape(body)
+        + r", (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, (?:Sent|Delivered|Read)\.?",
+        description, re.I,
+    ):
+        return True
     return bool(re.fullmatch(
         r"(?:Replying to .*?\. )?Your message, " + re.escape(body)
         + r", (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, Sent to "
@@ -211,7 +217,7 @@ def _without_chat_suffix(name):
     return re.sub(r"[^\w]+$", "", name.casefold())
 
 
-def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False):
+def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
     deadline = start + 15
@@ -225,17 +231,22 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
 
     opened = written = submitted = searched = False
     composer_focus_requested = False
-    search_pressed = search_shortcut = backed_out = False
+    search_pressed = search_shortcut = backed_out = cleared_search = False
     reopened = requested_chats = False
     row_pressed_at = None
+    search_only = False
     before_send = 0
     saw_window = False
     body_clean = clean(body)
     for_call = for_call and not body and not linked_number
     target = contact.casefold()
+    search_term = re.sub(r"^(?:the|my)\s+", "", contact, flags=re.I) if require_group else contact
+    match_targets = {_without_chat_suffix(target), _without_chat_suffix(search_term)} - {""}
 
     def matches(name):
-        return name.casefold() == target or (for_call and bool(target) and _without_chat_suffix(name) == target)
+        return name.casefold() == target or (
+            (for_call or require_group) and _without_chat_suffix(name) in match_targets
+        )
     while time.monotonic() < deadline:
         if screen_locked():
             return "unverified" if submitted else "screen locked"
@@ -243,13 +254,21 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             rows, fields, buttons, searches, back_buttons = [], [], [], [], []
             correct = confirmed = window = False
             call_labels = set()
+            search_rows = []
+            close_search = []
             resolved_chat = ""
             chats_visible = False
             chats_menu = None
             outgoing = 0
+            group_header = False
+            generic_group_label = ""
+            outgoing_labels = []
             elements = tree.elements(skip_messages=True) if for_call else tree.elements()
             for el in elements:
                 role = tree.text(el, "AXRole")
+                if require_group and role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "group_info":
+                    enabled = tree.attr(el, "AXEnabled")
+                    group_header |= bool(enabled and _boolean_value(enabled))
                 if role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "chats" and tree.text(el, "AXTitle") == "Chats":
                     chats_menu = el
                 if role == "AXHeading" and tree.text(el, "AXDescription").casefold() == "chats":
@@ -272,22 +291,32 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 description = tree.text(el, "AXDescription")
                 desc = description.casefold()
                 if role == "AXStaticText" and body:
-                    outgoing += _outgoing_description(description, contact, body_clean)
+                    outgoing_labels.append(description)
                 if role == "AXGroup":
                     for prefix in ("messages in chat with ", "messages in group chat ", "messages in group "):
                         if desc.startswith(prefix):
                             label = description[len(prefix):]
                             if matches(label):
-                                correct = True
-                                resolved_chat = label
+                                if require_group and "group" not in prefix:
+                                    generic_group_label = label
+                                else:
+                                    correct = True
+                                    resolved_chat = label
                             break
                 identifier = tree.text(el, "AXIdentifier")
+                if require_group and desc in {"group info", "group information"}:
+                    group_header = True
                 if for_call and identifier == "NavigationBar_CallButton" and desc.startswith("start voice call with "):
                     call_labels.add(desc[len("start voice call with "):])
                 if identifier == "TokenizedSearchBar_TextView" and _is_chat_search(tree, el):
                     searches.append(el)
+                if (role == "AXButton" and identifier == "TokenizedSearchBar_DeleteButton"
+                        and desc == "close search" and _is_chat_search(tree, el)):
+                    close_search.append(el)
                 if role == "AXButton" and identifier == "BackButton":
-                    back_buttons.append(el)
+                    parent = tree.attr(el, "AXParent")
+                    if parent and tree.text(parent, "AXIdentifier") == "WDSNavigationBar":
+                        back_buttons.append(el)
                 if role == "AXTextArea" and identifier in ("", "ChatBar_ComposerTextView"):
                     fields.append(el)
                 if role == "AXButton" and (identifier == "ChatBar_SendButton" or desc in ("send", "send message")):
@@ -297,11 +326,24 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                     value = tree.text(el, "AXValue")
                     if role == "AXButton":
                         parent = tree.attr(el, "AXParent")
-                        chat_row = identifier == "ChatListSearchView_ChatResult" or (
-                            parent and tree.text(parent, "AXIdentifier") == "ChatListView_TableView")
-                        if chat_row and not any(equal(el, row) for row in rows):
-                            rows.append(el)
+                        if identifier == "ChatListSearchView_ChatResult":
+                            candidates = search_rows
+                        elif parent and tree.text(parent, "AXIdentifier") == "ChatListView_TableView":
+                            candidates = rows
+                        else:
+                            candidates = None
+                        if candidates is not None and not any(equal(el, row) for row in candidates):
+                            candidates.append(el)
                     confirmed |= _message(value, contact) == "you: " + clean(body)
+            if search_rows or search_only:
+                rows = search_rows
+            if generic_group_label and group_header and not correct:
+                correct, resolved_chat = True, generic_group_label
+            if correct:
+                outgoing = sum(_outgoing_description(d, resolved_chat, body_clean, group=require_group)
+                               for d in outgoing_labels)
+            if require_group:
+                confirmed = False
             saw_window |= window
             if cancelled():
                 return "owner returned"
@@ -317,12 +359,14 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             if window and not chats_visible:
                 if submitted:
                     return "unverified"
-                if written or requested_chats:
-                    time.sleep(0.25)
-                    continue
-                if not chats_menu or press(chats_menu, attributes["AXPress"]) != 0:
-                    return "chats unavailable"
-                requested_chats = True
+                if not written and not requested_chats:
+                    if not chats_menu or press(chats_menu, attributes["AXPress"]) != 0:
+                        return "chats unavailable"
+                    requested_chats = True
+                elif not written and not backed_out and len(back_buttons) == 1:
+                    backed_out = True
+                    if press(back_buttons[0], attributes["AXPress"]) != 0:
+                        return "chats unavailable"
                 time.sleep(0.25)
                 continue
             if correct and incoming and body and not submitted:
@@ -334,13 +378,35 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                         return "ambiguous chat"
                     return "ready " + resolved_chat
                 return "ready"
+            if (not linked_number and not correct and not opened and not searched and not cleared_search
+                    and len(close_search) == 1 and len(searches) == 1
+                    and tree.text(searches[0], "AXValue").casefold() != search_term.casefold()):
+                cleared_search = True
+                if press(close_search[0], attributes["AXPress"]) == 0:
+                    time.sleep(0.2)
+                    continue
             if not linked_number and not correct and len(rows) > 1:
                 return "ambiguous chat"
             if not correct and row_pressed_at is not None and time.monotonic() - row_pressed_at > 2:
-                return "chat or composer unavailable"
+                if not reopened:
+                    reopened = True
+                    try:
+                        subprocess.run(["open", "-g", "-a", "WhatsApp"], timeout=4,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    opened, row_pressed_at = False, None
+                    time.sleep(0.25)
+                    continue
+                if searched or search_only:
+                    return "chat or composer unavailable"
+                # Sidebar rows can accept AXPress while an existing search
+                # keeps that conversation from opening. Verify through search.
+                opened, search_only, row_pressed_at = False, True, None
+                rows = []
             if window and not linked_number and not correct and not opened and not rows and not searched:
                 if len(searches) == 1:
-                    if not _write_field(tree, searches[0], pid, contact, post, replace=True):
+                    if not _write_field(tree, searches[0], pid, search_term, post, replace=True):
                         if not search_pressed:
                             search_pressed = True
                             if press(searches[0], attributes["AXPress"]) == 0:

@@ -278,7 +278,7 @@ def _send_to(contact: str, body: str, person: dict = None, *, leave=False, searc
         return str(exc)
 
 
-def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False):
+def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False, require_group=False):
     import json
     from .key_helper import _post
     from .wa_access import send
@@ -293,7 +293,9 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
 
     def request(content):
         options = [started, incoming, leave, linked_number]
-        if for_call:
+        if require_group:
+            options.extend((for_call, True))
+        elif for_call:
             options.append(True)
         if poster == "python":
             return send(name, content, _post, *options)
@@ -330,19 +332,30 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
 
 
 def _send_phrase(phrase: str, body: str) -> str:
-    group = re.fullmatch(r"(?:(?:the|my)\s+)?(?:group(?: chat)?\s+(?:called\s+)?(.+)|(.+?)\s+group(?: chat)?)", phrase.strip(), re.I)
-    name = (group[1] or group[2]) if group else phrase.strip()
+    group = re.fullmatch(
+        r"(?:(?:the|my)\s+)?group(?: chat)?\s+(?:called\s+)?(.+)|(.+?)\s+group(?: chat)?",
+        phrase.strip(), re.I,
+    )
+    if group:
+        name = group[1] or group[2]
+        result = _named_chat(name, body, require_group=True)
+        if result == "ambiguous chat":
+            return f"Several groups match {name}. Which group did you mean?"
+        if result == "missing":
+            return f"I couldn't find a WhatsApp group named {name}. Tell me the exact group name."
+        return result
+    name = phrase.strip()
     from .messages import _load_saved
     alias = _load_saved().get(name.casefold())
     exact_chat = name.casefold() in _EXACT_CHATS
-    if alias and not group and not exact_chat and not any(c.isdigit() for c in alias):
+    if alias and not exact_chat and not any(c.isdigit() for c in alias):
         name = alias
     try:
         result = _named_chat(name, body)
     except _WhatsAppLaunchError as exc:
         return str(exc)
     if result == "ambiguous chat":
-        if not group and not exact_chat:
+        if not exact_chat:
             people, _ = _resolve(name)
             if len(people) == 1 and len(people[0].get("phones") or []) == 1:
                 return _send_to(name, body, people[0], search_first=False)
@@ -350,7 +363,7 @@ def _send_phrase(phrase: str, body: str) -> str:
     if result != "missing":
         return result
     spoken_names = {label.casefold() for label in config.LOCAL.get("preserve_recipient_prefixes", [])}
-    if not group and name.casefold() in spoken_names:
+    if name.casefold() in spoken_names:
         from .wa_access import _without_chat_suffix
 
         people, _ = _resolve(name)
@@ -363,7 +376,7 @@ def _send_phrase(phrase: str, body: str) -> str:
             return _named_chat(resolved[len("ready "):], body)
         if resolved == "ambiguous chat":
             return f"Several chats match {name}. Which one did you mean?"
-    if group or exact_chat:
+    if exact_chat:
         return f"I couldn't find a WhatsApp chat named {name}. Tell me the exact chat name."
     found, missing, ambiguous = _expand_recipients(phrase)
     if not found and not ambiguous:

@@ -96,6 +96,40 @@ class WhatsAppReopenTests(unittest.TestCase):
         write.assert_not_called()
         post.assert_not_called()
 
+    def test_group_routing_preserves_article_and_never_uses_contacts(self):
+        from jarvis import intent
+
+        self.assertEqual(intent.parse("message the Four group chat Hello everyone"),
+                         ("check_whatsapp", {"action": "send", "contact": "the Four group chat",
+                                             "body": "Hello everyone"}))
+        with patch.object(whatsapp, "_named_chat", return_value="sent") as named, \
+             patch.object(whatsapp, "_resolve") as contacts:
+            self.assertEqual(whatsapp._send_phrase("the Four group chat", "Hello"), "sent")
+        named.assert_called_once_with("the Four", "Hello", require_group=True)
+        contacts.assert_not_called()
+
+    def test_group_requires_group_evidence_and_accepts_trailing_punctuation(self):
+        class GroupWindow(ChatWindow):
+            def elements(self):
+                return (*super().elements(), "group_info")
+
+            def attr(self, el, key):
+                return 1 if (el, key) == ("group_info", "AXEnabled") else None
+
+            def text(self, el, key):
+                return {
+                    ("group_info", "AXRole"): "AXMenuItem",
+                    ("group_info", "AXIdentifier"): "group_info",
+                    ("chat", "AXDescription"): "Messages in chat with Four.",
+                }.get((el, key), super().text(el, key))
+
+        with patch.object(wa_access, "Tree", return_value=GroupWindow(True)), \
+             patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
+             patch.object(wa_access, "_boolean_value", return_value=True) as enabled:
+            self.assertEqual(wa_access.send("the Four", "", Mock(), require_group=True), "ready")
+            enabled.return_value = False
+            self.assertNotEqual(wa_access.send("the Four", "", Mock(), require_group=True), "ready")
+
     def test_search_belongs_to_chats_navigation_bar(self):
         tree = Mock()
         tree.attr.return_value = "bar"
