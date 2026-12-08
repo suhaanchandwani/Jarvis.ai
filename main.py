@@ -279,13 +279,16 @@ class Jarvis:
         self.ui.emit(type="user", text=text)
         self.deliver(self.think(text), "typed")
 
-    def on_screen(self, text: str):
+    def on_screen(self, text: str, error: str = ""):
         self.brain.set_screen(text)
         self.ui.cancel.clear()
         self.ui.emit(type="user", text="Looking at the screen")
         if not (text or "").strip():
             self.deliver(
-                "I can't read this screen. Allow Screen Recording for Jarvis in System Settings.",
+                {
+                    "no_text": "I captured the screen, but couldn't find readable text. Try zooming in.",
+                    "picker_failed": "macOS couldn't open the screen picker. Check Jarvis's Screen Recording access and reopen Jarvis.",
+                }.get(error, "I couldn't capture the screen. Try selecting the window again."),
                 "typed",
             )
             return
@@ -372,7 +375,7 @@ class Jarvis:
                     if cmd["type"] == "ask":
                         self.on_typed(cmd["text"])
                     elif cmd["type"] == "screen":
-                        self.on_screen(cmd.get("text") or "")
+                        self.on_screen(cmd.get("text") or "", cmd.get("error") or "")
                     elif cmd["type"] == "enable_mic" or (cmd["type"] == "ptt" and not have_mic):
                         start_microphone(allow_prompt=True, ptt=cmd["type"] == "ptt")
                         if cmd["type"] == "ptt":

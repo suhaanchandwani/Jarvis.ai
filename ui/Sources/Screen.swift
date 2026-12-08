@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Vision
+import ScreenCaptureKit
 
 enum ScreenRead {
     struct Look {
@@ -8,54 +9,32 @@ enum ScreenRead {
         var app: String
     }
 
-    static func look(below windowNumber: Int) -> Look {
-        let ctx = frontContext()
-        let images = shots(below: windowNumber)
-        var blocks: [String] = []
-        if !ctx.isEmpty { blocks.append(ctx) }
-        for (i, img) in images.enumerated() {
-            let body = text(from: img)
-            guard !body.isEmpty else { continue }
-            if images.count > 1 {
-                blocks.append("Display \(i + 1):\n\(body)")
-            } else {
-                blocks.append(body)
-            }
+    static func look() async throws -> Look {
+        let context = frontContext()
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let ownWindows = content.windows.filter { $0.owningApplication?.processID == getpid() }
+        let pointer = CGEvent(source: nil)?.location ?? .zero
+        guard let display = content.displays.first(where: { $0.frame.contains(pointer) })
+                ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+                ?? content.displays.first else {
+            return Look(text: "", app: "")
         }
-        let app = ctx.split(separator: "\n").first
+        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+        return try await look(using: filter, context: context)
+    }
+
+    static func look(using filter: SCContentFilter, context: String = "") async throws -> Look {
+        let config = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        config.width = max(1, Int(filter.contentRect.width * scale))
+        config.height = max(1, Int(filter.contentRect.height * scale))
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let body = text(from: image)
+        guard !body.isEmpty else { return Look(text: "", app: "") }
+        let app = context.split(separator: "\n").first
             .map { $0.replacingOccurrences(of: "App: ", with: "") } ?? ""
-        return Look(text: blocks.joined(separator: "\n\n"), app: app)
-    }
-
-    static func image(below windowNumber: Int) -> CGImage? {
-        shots(below: windowNumber).first
-    }
-
-    static func shots(below windowNumber: Int) -> [CGImage] {
-        guard CGPreflightScreenCaptureAccess() else { return [] }
-        let opts: CGWindowImageOption = [.bestResolution, .boundsIgnoreFraming]
-        if windowNumber > 0,
-           let img = CGWindowListCreateImage(
-            .infinite,
-            [.optionOnScreenBelowWindow],
-            CGWindowID(UInt32(windowNumber)),
-            opts
-           ) {
-            return [img]
-        }
-        var out: [CGImage] = []
-        for screen in NSScreen.screens {
-            let key = NSDeviceDescriptionKey("NSScreenNumber")
-            guard let num = screen.deviceDescription[key] as? NSNumber else { continue }
-            let id = CGDirectDisplayID(num.uint32Value)
-            if let img = CGDisplayCreateImage(id) {
-                out.append(img)
-            }
-        }
-        if out.isEmpty, let img = CGDisplayCreateImage(CGMainDisplayID()) {
-            out.append(img)
-        }
-        return out
+        return Look(text: [context, body].filter { !$0.isEmpty }.joined(separator: "\n\n"), app: app)
     }
 
     static func frontContext() -> String {

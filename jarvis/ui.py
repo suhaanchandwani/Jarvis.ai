@@ -160,7 +160,7 @@ class UI:
             self.commands.put({"type": t})
             return
         if t == "screen":
-            self.commands.put({"type": "screen", "text": msg.get("text") or ""})
+            self.commands.put({"type": "screen", "text": msg.get("text") or "", "error": msg.get("error") or ""})
             return
         if t == "sync":
             try:

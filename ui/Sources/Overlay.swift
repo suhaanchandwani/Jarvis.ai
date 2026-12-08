@@ -63,15 +63,6 @@ final class OverlayController {
 
     var isVisible: Bool { panel.isVisible && panel.alphaValue > 0.01 }
     var isKey: Bool { panel.isKeyWindow }
-    var overlayWindowNumber: Int { panel.windowNumber }
-
-    func desktopImage() -> CGImage? {
-        ScreenRead.image(below: isVisible ? panel.windowNumber : 0)
-    }
-
-    func lookAtDesktop() -> ScreenRead.Look {
-        ScreenRead.look(below: isVisible ? panel.windowNumber : 0)
-    }
 
     func show(focus: Bool) {
         cancelAutoHide()

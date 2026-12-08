@@ -3,9 +3,11 @@ import Combine
 import CoreText
 import CoreGraphics
 import SwiftUI
+@preconcurrency import ScreenCaptureKit
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPickerObserver {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -38,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var chordBlocked = false
     private var lookHeld = false
     private var lookBlocked = false
+    private var screenCaptureBusy = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         registerBundledFonts()
@@ -307,26 +310,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func lookAtScreen() {
-        guard CGPreflightScreenCaptureAccess() else {
-            overlay.show(focus: true)
-            model.send?(["type": "screen", "text": ""])
+        guard !screenCaptureBusy else { return }
+        screenCaptureBusy = true
+        if !CGPreflightScreenCaptureAccess() {
+            presentScreenPicker()
             return
         }
         HudAudio.shared.play(.deploy)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            var look = ScreenRead.Look(text: "", app: "")
-            DispatchQueue.main.sync {
-                look = self.overlay.lookAtDesktop()
+        Task {
+            do {
+                finishScreenRead(try await ScreenRead.look())
+            } catch {
+                let captureError = error as NSError
+                if captureError.domain == SCStreamErrorDomain && captureError.code == SCStreamError.Code.userDeclined.rawValue {
+                    presentScreenPicker()
+                } else {
+                    finishScreenRead(nil, error: "capture_failed")
+                }
             }
-            DispatchQueue.main.async {
-                self.overlay.show(focus: true)
-                self.model.send?([
-                    "type": "screen",
-                    "text": look.text,
-                    "app": look.app,
-                ])
+        }
+    }
+
+    private func presentScreenPicker() {
+        closeActivityPanel()
+        overlay.hide()
+        let picker = SCContentSharingPicker.shared
+        var configuration = SCContentSharingPickerConfiguration()
+        configuration.allowedPickerModes = [.singleWindow, .singleDisplay]
+        if let bundle = Bundle.main.bundleIdentifier {
+            configuration.excludedBundleIDs = [bundle]
+        }
+        picker.defaultConfiguration = configuration
+        picker.add(self)
+        picker.isActive = true
+        picker.present()
+    }
+
+    private func finishScreenRead(_ look: ScreenRead.Look?, error: String = "") {
+        screenCaptureBusy = false
+        overlay.show(focus: true)
+        model.send?([
+            "type": "screen",
+            "text": look?.text ?? "",
+            "error": look?.text.isEmpty == true ? "no_text" : error,
+        ])
+    }
+
+    private func closeScreenPicker() {
+        let picker = SCContentSharingPicker.shared
+        picker.remove(self)
+        picker.isActive = false
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+        DispatchQueue.main.async {
+            self.closeScreenPicker()
+            self.screenCaptureBusy = false
+        }
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+        DispatchQueue.main.async {
+            Task {
+                defer { self.closeScreenPicker() }
+                do {
+                    self.finishScreenRead(try await ScreenRead.look(using: filter))
+                } catch {
+                    self.finishScreenRead(nil, error: "capture_failed")
+                }
             }
+        }
+    }
+
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
+        DispatchQueue.main.async {
+            self.closeScreenPicker()
+            self.finishScreenRead(nil, error: "picker_failed")
         }
     }
 
@@ -344,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         holding = false
         holdTimer?.invalidate()
         holdTimer = Timer.scheduledTimer(withTimeInterval: 0.28, repeats: false) { [weak self] _ in
-            self?.beginHold()
+            DispatchQueue.main.async { self?.beginHold() }
         }
     }
 
@@ -518,9 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func enableScreenReading() {
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
-        }
+        lookAtScreen()
     }
 
     @objc private func openAccessibilitySettings() {
