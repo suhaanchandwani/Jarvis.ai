@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from jarvis import auto_reply, intent, music, vocab, wa_access
 
@@ -101,6 +101,58 @@ class MusicVerificationTests(unittest.TestCase):
              patch.object(music, "_catalog_play", return_value="Playing Example by Artist") as catalog:
             self.assertEqual(music._play_search("Example by Artist"), "Playing Example by Artist")
             catalog.assert_called_once_with("Example by Artist", "Example", "Artist")
+
+    def test_queue_commands_use_distinct_music_controls(self):
+        from jarvis import keys
+
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "_current_playlist", return_value="Favourite Songs"), \
+             patch.object(music, "_best_in_playlist", return_value=(12, "Princess", "Drake")), \
+             patch.object(music, "_reveal_for_queue", return_value=True), \
+             patch.object(music, "_selection_is", return_value=True), \
+             patch.object(music, "_front_app", side_effect=AssertionError("background command")), \
+             patch.object(keys, "ask", return_value="ok") as press:
+            self.assertIn("to the queue", intent.handle("add Princess to the queue"))
+            self.assertIn("to Play Next", intent.handle("play Princess next"))
+        self.assertEqual(press.call_args_list, [call("add-queue", timeout=12), call("play-next", timeout=12)])
+
+    def test_explicit_foreground_queue_restores_previous_app(self):
+        with patch.object(music, "_open_music", return_value=True), \
+             patch.object(music, "_front_app", side_effect=["com.apple.Safari", "com.apple.Music", "com.apple.Music"]), \
+             patch.object(music, "mac_run", return_value=Mock(returncode=0)) as launch, \
+             patch.object(music, "_add_to_queue", return_value="Added Princess") as queue:
+            self.assertEqual(intent.handle("add Princess to the queue with Music in front"), "Added Princess")
+        queue.assert_called_once_with("princess", prefer_next=False)
+        self.assertEqual(launch.call_args_list, [
+            call(["open", "-a", "Music"], timeout=5),
+            call(["open", "-b", "com.apple.Safari"], timeout=5),
+        ])
+
+    def test_music_row_matches_album_and_artist_label(self):
+        from jarvis.key_helper import _music_row_has_artist
+
+        tree = Mock()
+        tree.text.side_effect = lambda _, key: {
+            "AXIdentifier": "secondaryLine", "AXValue": "MAID OF HONOUR – Drake"
+        }.get(key, "")
+        self.assertTrue(_music_row_has_artist(tree, ["field"], "Drake"))
+        self.assertFalse(_music_row_has_artist(tree, ["field"], "Another Drake"))
+        self.assertFalse(_music_row_has_artist(tree, ["field"], "MAID OF HONOUR"))
+
+    def test_queue_retries_reveal_when_now_playing_obstructs_track_list(self):
+        from jarvis import keys
+
+        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "_current_playlist", return_value="Favourite Songs"), \
+             patch.object(music, "_best_in_playlist", return_value=(12, "Princess", "Drake")), \
+             patch.object(music, "_reveal_for_queue", side_effect=[False, True]) as reveal, \
+             patch.object(music, "_queue_named", return_value="Added Princess") as queue, \
+             patch.object(keys, "ask", return_value="ok") as press:
+            self.assertEqual(music._add_to_queue("Princess", prefer_next=False), "Added Princess")
+        self.assertEqual(reveal.call_count, 2)
+        press.assert_called_once_with("music-browser", timeout=8)
+        queue.assert_called_once_with("Princess", "Drake", prefer_next=False)
 
     def test_disabled_song_menu_retries_with_verified_track_context(self):
         from jarvis import keys

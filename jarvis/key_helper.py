@@ -107,6 +107,36 @@ def _append_music():
     return result
 
 
+def _dismiss_music_now_playing():
+    import subprocess
+    from jarvis.wa_access import Tree, attributes, press
+
+    try:
+        pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "Music"]).split()[0])
+    except (subprocess.CalledProcessError, IndexError, ValueError):
+        return "unavailable"
+    with Tree(pid) as tree:
+        buttons = [e for e in tree.elements()
+                   if tree.text(e, "AXIdentifier") == "Music.nowPlaying.dismissalGrabber"
+                   and tree.text(e, "AXDescription") == "Dismiss Now Playing"]
+        if len(buttons) == 1 and press(buttons[0], attributes["AXPress"]) == 0:
+            time.sleep(0.4)
+            return "ok"
+    return "unavailable"
+
+
+def _music_row_has_artist(tree, children, artist):
+    expected = artist.casefold()
+    for child in children:
+        identifier = tree.text(child, "AXIdentifier")
+        value = tree.text(child, "AXValue").casefold()
+        if identifier == "valueField" and value == expected:
+            return True
+        if identifier == "secondaryLine" and (value == expected or value.endswith(" – " + expected)):
+            return True
+    return False
+
+
 def _queue_catalog(title, number, prefer_next, artist=""):
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -137,9 +167,7 @@ def _queue_catalog(title, number, prefer_next, artist=""):
                     table = tree.attr(row, "AXParent")
                     if not table or tree.text(table, "AXIdentifier") != "trackTable":
                         continue
-                    artist_field = next((child for child in children
-                                         if tree.text(child, "AXIdentifier") == "valueField"), None)
-                    if not artist_field or tree.text(artist_field, "AXValue") != artist:
+                    if not _music_row_has_artist(tree, children, artist):
                         continue
                 elif str(number) not in {tree.text(item, "AXValue") for item in children}:
                     continue
@@ -241,6 +269,12 @@ def _handle(conn):
             os.write(fd, b"no\n")
             return
         os.write(fd, b"ok\n")
+        return
+    if cmd == "music-browser":
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        conn.sendall((_dismiss_music_now_playing() + "\n").encode())
         return
     if cmd.startswith("queue-catalog "):
         import json

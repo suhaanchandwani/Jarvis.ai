@@ -926,23 +926,25 @@ def parse(text: str):
         return "control_music", {"action": "previous"}
     if re.fullmatch(r"(what('?s| is) (this|playing|the song)|now playing)", low):
         return "control_music", {"action": "now_playing"}
+    queue_text = re.sub(r"\s+(?:with music in (?:the )?foreground|with music in front)$", "", low)
+    queue_options = {"foreground": True} if queue_text != low else {}
     queued = re.match(
         r"^(?:please |can you |could you )?(?:add|put|queue)\s+(.+?)\s+"
         r"(?:in|into|on|onto|to)\s+(?:my\s+|the\s+)?(?:queue|up next)$",
-        low,
+        queue_text,
     )
     if not queued:
-        queued = re.match(r"^(?:please |can you |could you )?queue\s+(.+)$", low)
+        queued = re.match(r"^(?:please |can you |could you )?queue\s+(.+)$", queue_text)
     if queued:
         song = re.sub(r"^(?:the song|the track|song|track)\s+", "", queued.group(1).strip(), flags=re.I)
-        return "control_music", {"action": "add_to_queue", "query": song.strip(" .")}
+        return "control_music", {"action": "add_to_queue", "query": song.strip(" ."), **queue_options}
     play_next = re.match(
         r"^(?:please |can you |could you )?play\s+(.+?)\s+next$",
-        low,
+        queue_text,
     )
     if play_next:
         song = re.sub(r"^(?:the song|the track|song|track)\s+", "", play_next.group(1).strip(), flags=re.I)
-        return "control_music", {"action": "play_next", "query": song.strip(" .")}
+        return "control_music", {"action": "play_next", "query": song.strip(" ."), **queue_options}
     if re.fullmatch(
         r"(?:some of |some )?(?:my )?(?:favourite songs|favourites)|"
         r"(?:my )?(?:liked|loved) songs|songs i (?:like|love)",

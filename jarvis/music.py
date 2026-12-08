@@ -1019,6 +1019,20 @@ end tell
     return False
 
 
+def _front_app():
+    ok, app = osascript(
+        'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js',
+        language="JavaScript", timeout=3,
+    )
+    return app if ok else ""
+
+
+def _queue_failure(who):
+    if (app := _front_app()) and app != "com.apple.Music":
+        return f"Music couldn't queue {who} in the background. Say the same command with Music in front."
+    return f"Music didn't accept the queue command for {who}."
+
+
 def _queue_named(name: str, art: str, prefer_next: bool = True) -> str:
     import json
     from . import keys
@@ -1027,13 +1041,13 @@ def _queue_named(name: str, art: str, prefer_next: bool = True) -> str:
     if not _selection_is(name, art):
         return f"I couldn't select {who} in Music."
     result = keys.ask("play-next" if prefer_next else "add-queue", timeout=12)
-    if result in {"disabled", "missing", "unavailable"} and art:
+    if result in {"disabled", "missing", "unavailable", "failed"} and art:
         result = keys.ask("queue-catalog " + json.dumps([name, None, prefer_next, art]), timeout=20)
     if result == "first":
         return f"Added {who} as the first queued song."
     if result == "ok":
         return f"Added {who} to {'Play Next' if prefer_next else 'the queue'}."
-    return f"Music didn't accept the queue command for {who}."
+    return _queue_failure(who)
 
 
 def _reveal_for_queue(plist: str, idx: int, name: str) -> bool:
@@ -1095,12 +1109,17 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     current = _current_playlist()
     if _keepable_playlist(current) and current not in lists and not _wants_favourites(query):
         lists.append(current)
+    from . import keys
+
     for plist in lists:
         found = _best_in_playlist(plist, title, artist)
         if not found:
             continue
         idx, name, art = found
-        if _reveal_for_queue(plist, idx, name):
+        selected = _reveal_for_queue(plist, idx, name)
+        if not selected and keys.ask("music-browser", timeout=8) == "ok":
+            selected = _reveal_for_queue(plist, idx, name)
+        if selected:
             return _queue_named(name, art, prefer_next=prefer_next)
         return f"I found {name}, but could not select it for the queue."
     if _wants_favourites(query):
@@ -1220,7 +1239,32 @@ def _open_music():
     return False
 
 
-def control_music(action: str, query: str = "") -> str:
+def _queue_with_music_in_front(query, prefer_next):
+    prior = _front_app()
+    if not prior:
+        return "I couldn't identify the current app to return to after queuing."
+    try:
+        if prior != "com.apple.Music":
+            opened = mac_run(["open", "-a", "Music"], timeout=5)
+            if opened.returncode:
+                return "I couldn't bring Music to the front."
+            deadline = time.monotonic() + 2
+            while _front_app() != "com.apple.Music":
+                if time.monotonic() >= deadline:
+                    return "I couldn't bring Music to the front."
+                time.sleep(0.1)
+        return _add_to_queue(query, prefer_next=prefer_next)
+    except (OSError, subprocess.TimeoutExpired):
+        return "I couldn't open Music to queue the song."
+    finally:
+        if prior != "com.apple.Music" and _front_app() == "com.apple.Music":
+            try:
+                mac_run(["open", "-b", prior], timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
+def control_music(action: str, query: str = "", foreground: bool = False) -> str:
     """Control Apple Music: play, pause, next, previous, now_playing, or play a search query."""
     action = (action or "").strip().lower().replace(" ", "_")
     query = (query or "").strip()
@@ -1247,7 +1291,8 @@ def control_music(action: str, query: str = "") -> str:
         return now if ok2 else (text or "Done.")
     if action in ("add_to_queue", "queue", "play_next"):
         try:
-            return _add_to_queue(query, prefer_next=action == "play_next")
+            queue = _queue_with_music_in_front if foreground else _add_to_queue
+            return queue(query, prefer_next=action == "play_next")
         except _FavouritesReadError as error:
             return str(error)
     if action in ("play_mix", "play_mood", "play_collection"):

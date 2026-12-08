@@ -137,6 +137,9 @@ def _post(cmd: str) -> bool:
 def ask(cmd: str, timeout: float = 8.0) -> str:
     """Send a command to the trusted key helper and return its reply."""
     catalog = cmd.startswith("queue-catalog ")
+    if _own_ax() and cmd == "music-browser":
+        from .key_helper import _dismiss_music_now_playing
+        return _dismiss_music_now_playing()
     if _own_ax() and catalog:
         import json
         from .key_helper import _queue_catalog
@@ -147,7 +150,7 @@ def ask(cmd: str, timeout: float = 8.0) -> str:
         if cmd == "play-next":
             return kh._music_menu("Play Next")
         return kh._append_music()
-    ensure_poster(require_helper=catalog or cmd in {"play-next", "add-queue"})
+    ensure_poster(require_helper=catalog or cmd in {"play-next", "add-queue", "music-browser"})
     if _helper_sock:
         ans = _ask_sock(_helper_sock, cmd, timeout=timeout)
         if ans is not None:
