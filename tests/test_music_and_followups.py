@@ -110,12 +110,14 @@ class MusicVerificationTests(unittest.TestCase):
              patch.object(music, "_current_playlist", return_value="Favourite Songs"), \
              patch.object(music, "_best_in_playlist", return_value=(12, "Princess", "Drake")), \
              patch.object(music, "_reveal_for_queue", return_value=True), \
-             patch.object(music, "_selection_is", return_value=True), \
              patch.object(music, "_front_app", side_effect=AssertionError("background command")), \
              patch.object(keys, "ask", return_value="ok") as press:
             self.assertIn("to the queue", intent.handle("add Princess to the queue"))
             self.assertIn("to Play Next", intent.handle("play Princess next"))
-        self.assertEqual(press.call_args_list, [call("add-queue", timeout=12), call("play-next", timeout=12)])
+        self.assertEqual(press.call_args_list, [
+            call('queue-catalog ["Princess", null, false, "Drake"]', timeout=25),
+            call('queue-catalog ["Princess", null, true, "Drake"]', timeout=25),
+        ])
 
     def test_explicit_foreground_queue_restores_previous_app(self):
         with patch.object(music, "_open_music", return_value=True), \
@@ -154,17 +156,66 @@ class MusicVerificationTests(unittest.TestCase):
         press.assert_called_once_with("music-browser", timeout=8)
         queue.assert_called_once_with("Princess", "Drake", prefer_next=False)
 
-    def test_disabled_song_menu_retries_with_verified_track_context(self):
-        from jarvis import keys
-        import json
+    def test_more_menu_must_belong_to_verified_song_row(self):
+        from jarvis import key_helper, wa_access
 
-        with patch.object(music, "_selection_is", return_value=True), \
-             patch.object(keys, "ask", side_effect=["disabled", "ok"]) as queue:
-            self.assertEqual(music._queue_named("Too Good", "Drake", prefer_next=False),
-                             "Added Too Good by Drake to the queue.")
-        command = queue.call_args.args[0]
-        self.assertEqual(json.loads(command.removeprefix("queue-catalog ")),
-                         ["Too Good", None, False, "Drake"])
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.elements.return_value = ["wrong_title", "right_title", "other_menu_item"]
+        children = {
+            "wrong_row": ["wrong_cell"], "right_row": ["right_cell"],
+            "wrong_cell": ["wrong_title", "wrong_artist", "wrong_more"],
+            "right_cell": ["right_title", "right_artist", "right_more"],
+            "right_menu": ["append", "next"],
+        }
+        values = {
+            ("wrong_title", "AXRole"): "AXStaticText", ("right_title", "AXRole"): "AXStaticText",
+            ("wrong_title", "AXValue"): "Princess", ("right_title", "AXValue"): "Princess",
+            ("wrong_row", "AXRole"): "AXRow", ("right_row", "AXRole"): "AXRow",
+            ("table", "AXIdentifier"): "trackTable",
+            ("wrong_artist", "AXIdentifier"): "secondaryLine", ("right_artist", "AXIdentifier"): "secondaryLine",
+            ("wrong_artist", "AXValue"): "Album – Another Singer",
+            ("right_artist", "AXValue"): "MAID OF HONOUR – Drake",
+            ("right_more", "AXRole"): "AXButton", ("right_more", "AXDescription"): "More",
+            ("right_more", "AXIdentifier"): "actionButton", ("right_menu", "AXRole"): "AXMenu",
+            ("append", "AXRole"): "AXMenuItem", ("append", "AXTitle"): "Add to Queue",
+            ("next", "AXRole"): "AXMenuItem", ("next", "AXTitle"): "Play Next",
+            ("other_menu_item", "AXRole"): "AXMenuItem", ("other_menu_item", "AXTitle"): "Play Next",
+        }
+        parents = {"wrong_title": "wrong_cell", "right_title": "right_cell",
+                   "wrong_cell": "wrong_row", "right_cell": "right_row",
+                   "wrong_row": "table", "right_row": "table"}
+        tree.text.side_effect = lambda el, key: values.get((el, key), "")
+        tree.children.side_effect = lambda el: children.get(el, [])
+        tree.attr.side_effect = lambda el, key: parents.get(el) if key == "AXParent" else True
+
+        def click(el, _):
+            if el == "right_more":
+                children[el] = ["right_menu"]
+                return -25204
+            return 0
+
+        with patch("subprocess.check_output", return_value=b"42"), \
+             patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(wa_access, "_boolean_value", return_value=True), \
+             patch.object(wa_access, "press", side_effect=click) as press:
+            self.assertEqual(key_helper._queue_catalog("Princess", None, True, "Drake"), "ok")
+            self.assertEqual([item.args[0] for item in press.call_args_list], ["right_more", "next"])
+            press.reset_mock()
+            self.assertEqual(key_helper._queue_catalog("Princess", None, False, "Drake"), "ok")
+            self.assertEqual([item.args[0] for item in press.call_args_list], ["append"])
+
+    def test_more_click_never_uses_an_unrelated_menu(self):
+        from jarvis import key_helper, wa_access
+
+        tree = Mock()
+        tree.children.return_value = []
+        tree.elements.side_effect = AssertionError("must not scan other menus")
+        with patch.object(wa_access, "press", return_value=0) as press, \
+             patch.object(key_helper.time, "sleep"):
+            self.assertEqual(key_helper._queue_from_more(tree, "song_more", True), "unavailable")
+        press.assert_called_once_with("song_more", wa_access.attributes["AXPress"])
 
     def test_favourites_restarts_at_first_playlist_row(self):
         with patch.object(music, "_open_music", return_value=True), \
@@ -188,12 +239,6 @@ class MusicVerificationTests(unittest.TestCase):
         self.assertEqual(music._track_score("Nightcrawler", "Duke Dumont", "Nightcrawler", "Travis Scott"), -1)
         self.assertFalse(music._playing_matches("Playing Nightcrawler by Duke Dumont", "Nightcrawler", "Travis Scott"))
         self.assertTrue(music._playing_matches("Playing Nightcrawler by Travis Scott", "Nightcrawler", "Travis Scott"))
-
-    def test_queue_rejects_same_title_by_another_artist(self):
-        with patch.object(music, "osascript", return_value=(True, "Peaches\tOther Artist")), \
-             patch.object(music.time, "sleep"), patch("jarvis.keys.ask") as queue:
-            self.assertIn("couldn't select", music._queue_named("Peaches", "Justin Bieber"))
-            queue.assert_not_called()
 
     def test_title_in_artist_name_does_not_confirm_playback(self):
         self.assertFalse(music._playing_matches("Playing Another Track by A-ha", "A-ha"))

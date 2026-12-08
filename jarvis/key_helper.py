@@ -63,50 +63,6 @@ def _post(pid, code, cmd=False, text=""):
             _cf.CFRelease(event)
 
 
-def _music_menu(item: str) -> str:
-    """Invoke an enabled Song menu item using the helper's Accessibility grant."""
-    import subprocess
-
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from jarvis.wa_access import CF, P, Tree, attributes, press
-
-    try:
-        pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "Music"]).split()[0])
-    except (subprocess.CalledProcessError, IndexError, ValueError):
-        return "unavailable"
-    with Tree(pid) as tree:
-        bar = tree.attr(tree.app, "AXMenuBar")
-        if not bar:
-            return "unavailable"
-        song = next((row for row in tree.children(bar) if tree.text(row, "AXTitle") == "Song"), None)
-        if song is None:
-            return "unavailable"
-        if press(song, attributes["AXPress"]) != 0:
-            return "unavailable"
-        time.sleep(0.25)
-        for menu in tree.children(song):
-            for row in tree.children(menu):
-                if tree.text(row, "AXTitle") != item:
-                    continue
-                if tree.attr(row, "AXEnabled") != P.in_dll(CF, "kCFBooleanTrue").value:
-                    return "disabled"
-                return "ok" if press(row, attributes["AXPress"]) == 0 else "failed"
-    return "missing"
-
-
-def _append_music():
-    result = _music_menu("Add to Queue")
-    if result == "missing":
-        result = _music_menu("Play Last")
-    if result == "disabled":
-        # Music disables append before the first manual queue entry.
-        if _music_menu("Play Next") == "ok":
-            return "first"
-    return result
-
-
 def _dismiss_music_now_playing():
     import subprocess
     from jarvis.wa_access import Tree, attributes, press
@@ -137,12 +93,47 @@ def _music_row_has_artist(tree, children, artist):
     return False
 
 
+def _queue_from_more(tree, button, prefer_next):
+    from jarvis.wa_access import attributes, press, _boolean_value
+
+    append = ("Add to Queue", "Play Last")
+    options = ("Play Next",) if prefer_next else (*append, "Play Next")
+
+    def menus():
+        return [el for el in tree.children(button) if tree.text(el, "AXRole") == "AXMenu"]
+
+    if not menus():
+        # Music may open the menu even when AXPress times out waiting for
+        # menu tracking to finish. Verify the attached menu before proceeding.
+        press(button, attributes["AXPress"])
+    for _ in range(4):
+        attached = menus()
+        if len(attached) > 1:
+            return "ambiguous"
+        if attached:
+            for label in options:
+                candidates = [e for e in tree.children(attached[0])
+                              if tree.text(e, "AXRole") == "AXMenuItem" and tree.text(e, "AXTitle") == label]
+                if len(candidates) > 1:
+                    return "ambiguous"
+                if not candidates:
+                    continue
+                item = candidates[0]
+                enabled = tree.attr(item, "AXEnabled")
+                if enabled and _boolean_value(enabled):
+                    if press(item, attributes["AXPress"]) != 0:
+                        return "failed"
+                    return "first" if label == "Play Next" and not prefer_next else "ok"
+        time.sleep(0.2)
+    return "unavailable"
+
+
 def _queue_catalog(title, number, prefer_next, artist=""):
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if root not in sys.path:
         sys.path.insert(0, root)
-    from jarvis.wa_access import CF, P, Tree, attributes, equal, press
+    from jarvis.wa_access import Tree, equal
 
     try:
         pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "Music"]).split()[0])
@@ -156,7 +147,7 @@ def _queue_catalog(title, number, prefer_next, artist=""):
                 if tree.text(el, "AXRole") != "AXStaticText":
                     continue
                 label = tree.text(el, "AXValue").rstrip(" \ufffc")
-                if label != title:
+                if label.casefold() != title.casefold():
                     continue
                 cell = tree.attr(el, "AXParent")
                 row = tree.attr(cell, "AXParent") if cell else None
@@ -173,36 +164,14 @@ def _queue_catalog(title, number, prefer_next, artist=""):
                     continue
                 for item in children:
                     if (tree.text(item, "AXRole") == "AXButton"
+                            and (not artist or tree.text(item, "AXIdentifier") == "actionButton")
                             and tree.text(item, "AXDescription") == "More"
                             and not any(equal(item, button) for button in buttons)):
                         buttons.append(item)
             if len(buttons) > 1:
                 return "ambiguous"
             if buttons:
-                if press(buttons[0], attributes["AXPress"]):
-                    return "unavailable"
-                enabled = P.in_dll(CF, "kCFBooleanTrue").value
-                options = ("Play Next",) if prefer_next else ("Add to Queue", "Play Last", "Play Next")
-                # Music can expose the contextual menu after the AXPress returns.
-                for _ in range(4):
-                    menu_items = {}
-                    for el in tree.elements():
-                        if tree.text(el, "AXRole") != "AXMenuItem":
-                            continue
-                        label = tree.text(el, "AXTitle")
-                        if label not in options or tree.attr(el, "AXEnabled") != enabled:
-                            continue
-                        menu = tree.attr(el, "AXParent")
-                        parent = tree.attr(menu, "AXParent") if menu else None
-                        if menu and (not parent or tree.text(parent, "AXRole") != "AXMenuBarItem"):
-                            menu_items[label] = el
-                    for label in options:
-                        if label in menu_items:
-                            if press(menu_items[label], attributes["AXPress"]) != 0:
-                                return "failed"
-                            return "first" if label == "Play Next" and not prefer_next else "ok"
-                    time.sleep(0.2)
-                return "unavailable"
+                return _queue_from_more(tree, buttons[0], prefer_next)
         time.sleep(0.25)
     return "unavailable"
 
@@ -283,12 +252,6 @@ def _handle(conn):
         except (ImportError, OSError, TypeError, ValueError):
             result = "unavailable"
         conn.sendall((result + "\n").encode())
-        return
-    if cmd == "play-next":
-        os.write(fd, (_music_menu("Play Next") + "\n").encode())
-        return
-    if cmd == "add-queue":
-        os.write(fd, (_append_music() + "\n").encode())
         return
     os.write(fd, b"no\n")
 

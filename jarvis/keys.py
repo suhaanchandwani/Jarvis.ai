@@ -144,13 +144,7 @@ def ask(cmd: str, timeout: float = 8.0) -> str:
         import json
         from .key_helper import _queue_catalog
         return _queue_catalog(*json.loads(cmd[len("queue-catalog "):]))
-    if _own_ax() and cmd in {"play-next", "add-queue"}:
-        # Same machine already trusted: run the Music menu click here.
-        from . import key_helper as kh
-        if cmd == "play-next":
-            return kh._music_menu("Play Next")
-        return kh._append_music()
-    ensure_poster(require_helper=catalog or cmd in {"play-next", "add-queue", "music-browser"})
+    ensure_poster(require_helper=catalog or cmd == "music-browser")
     if _helper_sock:
         ans = _ask_sock(_helper_sock, cmd, timeout=timeout)
         if ans is not None:

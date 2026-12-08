@@ -998,27 +998,6 @@ def _play_in_favourites(title: str, artist: str, favourites) -> str:
     return ""
 
 
-def _selection_is(name: str, artist: str) -> bool:
-    for _ in range(4):
-        ok, text = osascript(
-            '''
-tell application "Music"
-    try
-        set selectedTrack to item 1 of selection
-        return (name of selectedTrack as string) & tab & (artist of selectedTrack as string)
-    end try
-    return ""
-end tell
-''',
-            timeout=6,
-        )
-        selected, _, selected_artist = (text or "").partition("\t")
-        if ok and selected.casefold() == name.casefold() and selected_artist.casefold() == artist.casefold():
-            return True
-        time.sleep(0.15)
-    return False
-
-
 def _front_app():
     ok, app = osascript(
         'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js',
@@ -1038,11 +1017,9 @@ def _queue_named(name: str, art: str, prefer_next: bool = True) -> str:
     from . import keys
 
     who = f"{name} by {art}" if art else name
-    if not _selection_is(name, art):
-        return f"I couldn't select {who} in Music."
-    result = keys.ask("play-next" if prefer_next else "add-queue", timeout=12)
-    if result in {"disabled", "missing", "unavailable", "failed"} and art:
-        result = keys.ask("queue-catalog " + json.dumps([name, None, prefer_next, art]), timeout=20)
+    if not art:
+        return f"I couldn't verify the artist for {name} in Music."
+    result = keys.ask("queue-catalog " + json.dumps([name, None, prefer_next, art]), timeout=25)
     if result == "first":
         return f"Added {who} as the first queued song."
     if result == "ok":
@@ -1116,12 +1093,11 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
         if not found:
             continue
         idx, name, art = found
-        selected = _reveal_for_queue(plist, idx, name)
-        if not selected and keys.ask("music-browser", timeout=8) == "ok":
-            selected = _reveal_for_queue(plist, idx, name)
-        if selected:
-            return _queue_named(name, art, prefer_next=prefer_next)
-        return f"I found {name}, but could not select it for the queue."
+        if not _reveal_for_queue(plist, idx, name) and keys.ask("music-browser", timeout=8) == "ok":
+            _reveal_for_queue(plist, idx, name)
+        # The row helper independently verifies title and artist. Music's
+        # scripting selection can lag even when the exact row is visible.
+        return _queue_named(name, art, prefer_next=prefer_next)
     if _wants_favourites(query):
         return f"I couldn't find {heard} in your favourite songs."
     hit = _library_queue_hit(title, artist)
