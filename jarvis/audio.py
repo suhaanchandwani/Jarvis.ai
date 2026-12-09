@@ -192,49 +192,40 @@ class Mic:
         except queue.Empty:
             return None
 
-    def take_preroll(self):
-        chunks = list(self._pre)
-        self._pre.clear()
-        return chunks
-
     def record_utterance(self, preroll=None, on_level=None, cancel=None, *, followup=False) -> np.ndarray:
         frames = list(preroll or [])
-        # Preroll is the wake-word tail — do not treat it as the command already started.
         started, silent = False, 0.0
-        t0 = time.time()
+        t0 = time.monotonic()
+        first_speech_timeout = config.FOLLOWUP_REPLY_TIMEOUT if followup else config.WAKE_REPLY_TIMEOUT
         chunk_s = config.CHUNK / config.SAMPLE_RATE
-        min_listen = getattr(config, "MIN_LISTEN_SECONDS", 2.4)
+        min_listen = config.MIN_LISTEN_SECONDS
         noise_samples = []
-        while time.time() - t0 < config.MAX_RECORD_SECONDS and not self.stop.is_set():
+        while time.monotonic() - t0 < config.MAX_RECORD_SECONDS and not self.stop.is_set():
             if cancel is not None and cancel.is_set():
                 return np.zeros(0, dtype=np.int16)
-            data = self.read_chunk(0.25)
-            if followup and not started and time.time() - t0 >= config.NO_SPEECH_TIMEOUT:
+            if not started and time.monotonic() - t0 >= first_speech_timeout:
                 break
+            data = self.read_chunk(0.25)
             if data is None:
                 continue
             frames.append(data)
             rms = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
             if on_level is not None:
                 on_level(_level(rms))
-            if len(noise_samples) < 8 and (not followup or rms < config.SILENCE_RMS):
+            # Speech immediately after the wake phrase is not ambient noise.
+            if not started and rms < config.SILENCE_RMS and len(noise_samples) < 8:
                 noise_samples.append(rms)
-            noise = float(np.median(noise_samples)) if noise_samples else 80.0
-            threshold = max(config.SILENCE_RMS, noise * 2.2)
-            elapsed = time.time() - t0
-            if rms > threshold:
+            noise = float(np.median(noise_samples)) if noise_samples else 60.0
+            threshold = max(config.SILENCE_RMS, noise * 1.8)
+            if rms >= threshold:
                 started, silent = True, 0.0
-            else:
+            elif started:
                 silent += chunk_s
-                if elapsed < min_listen:
-                    continue
-                if started and silent >= config.SILENCE_SECONDS:
-                    break
-                if not started and elapsed > config.NO_SPEECH_TIMEOUT:
+                if time.monotonic() - t0 >= min_listen and silent >= config.SILENCE_SECONDS:
                     break
         if not frames or (followup and not started):
             return np.zeros(0, dtype=np.int16)
-        return _trim_and_pad(np.concatenate(frames), threshold=max(config.SILENCE_RMS, 150))
+        return _trim_and_pad(np.concatenate(frames), threshold=config.SILENCE_RMS)
 
     def record_while(self, held, on_level=None, max_seconds=20.0) -> np.ndarray:
         """Push-to-talk: record while `held` (threading.Event) stays set."""

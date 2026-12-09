@@ -11,6 +11,7 @@ SAMPLE_RATE = 16000
 CHUNK = 1280  # 80 ms, what openwakeword expects
 WAKE_MODEL = "hey_jarvis"
 WAKE_THRESHOLD = 0.45
+WAKE_SOFT_THRESHOLD = 0.34
 
 # English-only small: far better titles than base, still light on 16 GB.
 WHISPER_MODEL = "mlx-community/whisper-small.en-mlx"
@@ -28,6 +29,8 @@ SILENCE_SECONDS = 0.7
 MIN_LISTEN_SECONDS = 0.8
 MAX_RECORD_SECONDS = 14
 NO_SPEECH_TIMEOUT = 6
+WAKE_REPLY_TIMEOUT = 3
+FOLLOWUP_REPLY_TIMEOUT = 8
 SPEECH_PAD_SECONDS = 0.25
 
 SYSTEM_PROMPT = (
@@ -36,7 +39,9 @@ SYSTEM_PROMPT = (
     "sentences. For maths, science, or 'explain' requests, take a few clear spoken steps: "
     "say the answer, then why it works, in plain English. No markdown, no lists, no LaTeX. "
     "Remember the conversation and treat short follow-ups as continuing the last topic. "
-    "Use contractions and natural spoken phrasing. Ask one short question when you need a detail. "
+    "Use contractions and natural spoken phrasing. Pick up short answers like yes, no, and that one from context. "
+    "Ask one short question when you need a detail. Acknowledge a simple correction naturally. "
+    "Let a completed exchange end without a stock follow-up question. "
     "Wit is dry and understated, slightly sarcastic, never mean and never try-hard. "
     "British flavour is welcome. Address the user as sir only when it fits naturally. "
     "Suhaan Chandwani created you. If asked who made, built, or created you, say "

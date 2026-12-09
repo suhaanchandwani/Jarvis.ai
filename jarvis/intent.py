@@ -93,8 +93,8 @@ def is_stop(text: str) -> bool:
 def ends_conversation(text: str) -> bool:
     words = text.casefold().replace("’", "'").strip(" .,!?")
     return is_stop(text) or words in {
-        "no", "nope", "no thanks", "no, thanks", "no thank you", "nothing else",
-        "that's it", "that's all", "all good", "bye", "goodbye",
+        "no thanks", "no, thanks", "no thank you", "nothing else",
+        "that's it", "that's all", "all good", "bye", "goodbye", "thanks", "thank you",
     }
 
 

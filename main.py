@@ -1,4 +1,6 @@
 """Always-listening local voice assistant: wake word / hotkey / typed -> STT -> Ollama(tools) -> TTS."""
+from collections import deque
+from functools import partial
 import os
 import signal
 import sys
@@ -112,6 +114,7 @@ class Jarvis:
         self.ui.cancel_hooks.append(self.speaker.interrupt)
         self.ui.start()
         self.wake = WakeWordDetector()
+        self.wake_preroll = deque(maxlen=12)
         self.brain = Brain()
         self.mic = audio.Mic(stop)
         self.abort = _AnyEvent(stop, self.ui.cancel)
@@ -168,6 +171,7 @@ class Jarvis:
             self.ui.state("idle")
             self.ui.emit(type="done", source=source)
             self.wake.reset()
+            self.wake_preroll.clear()
             if paused_mic:
                 self.mic.resume()
             else:
@@ -215,19 +219,22 @@ class Jarvis:
         followup = False
         while uttered.size and not self.abort.is_set():
             self.ui.state("transcribing")
-            text = _call(transcribe, uttered)
+            text = _call(partial(transcribe, followup=followup), uttered)
             if self.abort.is_set():
                 break
             print(f"You: {text}")
             if not text:
-                if not followup:
-                    self.ui.emit(type="user", text="")
-                    self.deliver("Sorry, I didn't catch that.", source)
-                break
-            if followup and intent.ends_conversation(text):
-                break
-            self.ui.emit(type="user", text=text)
-            reply = self.think(text, transcribed=True)
+                if followup:
+                    break
+                self.ui.emit(type="user", text="")
+                reply = "I'm here." if source == "voice" else "I didn't catch that. Go ahead."
+            else:
+                if followup and intent.ends_conversation(text):
+                    if text.casefold().strip(" .!?") in {"thanks", "thank you"}:
+                        self.deliver("Anytime.", source)
+                    break
+                self.ui.emit(type="user", text=text)
+                reply = self.think(text, transcribed=True)
             dialling = reply.startswith("Requested a WhatsApp voice call to ")
             if reply.startswith("I played your alert to ") or " replied, “" in reply:
                 reply += " Anything else?"
@@ -248,9 +255,10 @@ class Jarvis:
         self.ui.cancel.clear()
         self.ui.emit(type="show", focus=False)
         self.ui.state("listening")
-        preroll = self.mic.take_preroll()
+        preroll = list(self.wake_preroll)
+        self.wake_preroll.clear()
         uttered = self.mic.record_utterance(
-            preroll=preroll[-8:], on_level=self.ui.level, cancel=self.ui.cancel,
+            preroll=preroll, on_level=self.ui.level, cancel=self.ui.cancel,
         )
         self.from_audio(uttered, "voice")
 
@@ -389,6 +397,7 @@ class Jarvis:
                 chunk = self.mic.read_chunk(0.25)
                 if chunk is None:
                     continue
+                self.wake_preroll.append(chunk)
                 if self.wake.detect(chunk):
                     self.on_wake()
         finally:
