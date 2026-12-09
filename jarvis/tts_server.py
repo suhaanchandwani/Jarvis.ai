@@ -15,6 +15,7 @@ import queue
 import re
 import sys
 import threading
+import time
 
 os.environ.setdefault("ONNX_PROVIDER", "CPUExecutionProvider")
 
@@ -159,11 +160,15 @@ def main():
         emit(ev="error", text=f"kokoro voice '{voice_spec}' failed: {e}")
         return
     sr = 24000
-    try:
-        player = Player(sr, sys.argv[6] if len(sys.argv) > 6 else None)
-    except Exception as e:
-        emit(ev="error", text=f"could not open Kokoro output: {e}")
-        return
+    for attempt in range(3):
+        try:
+            player = Player(sr, sys.argv[6] if len(sys.argv) > 6 else None)
+            break
+        except sd.PortAudioError as error:
+            if attempt == 2:
+                emit(ev="error", text=f"could not open Kokoro output: {error}")
+                return
+            time.sleep(0.25 * (attempt + 1))
     try:  # first inference is slow; take the hit now, not on the first reply
         kokoro.create(
             "Ready.", voice=voice, speed=speed, lang=lang,

@@ -97,9 +97,10 @@ class _Kokoro:
         try:
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1, close_fds=True,
+                stderr=None, env=env, text=True, bufsize=1, close_fds=True,
             )
-        except Exception:
+        except OSError as error:
+            print(f"Kokoro could not start: {error}", file=sys.stderr)
             self.failed = True
             return
         threading.Thread(target=self._reader, daemon=True).start()
@@ -114,17 +115,19 @@ class _Kokoro:
                 ev = msg.get("ev")
                 if ev == "ready":
                     self.ready.set()
+                    if self.output_device is None:
+                        print(f"Voice: Kokoro ready ({self.voice}).", flush=True)
                 elif ev in ("start", "done", "chunk_failed"):
                     slot = self._events.get(msg.get("id"))
                     if slot:
                         slot[ev].set()
                 elif ev == "error":
+                    print(f"Voice: {msg.get('text')}", file=sys.stderr)
                     if not self.ready.is_set():
                         self.failed = True
                         self.ready.set()
-                    else:
-                        print(f"Voice: {msg.get('text')}", file=sys.stderr)
         finally:
+            self.proc.wait()
             self.failed = True
             self.ready.set()
             for slot in list(self._events.values()):
@@ -209,13 +212,17 @@ class Speaker:
     def __init__(self):
         self.fallback = getattr(config, "TTS_FALLBACK_VOICE", "Daniel")
         self.kokoro = _Kokoro()
+        self.use_kokoro = getattr(config, "TTS_USE_KOKORO", True)
         self._interrupt = threading.Event()
-        if getattr(config, "TTS_USE_KOKORO", True) and self.kokoro.available():
+        if self.use_kokoro and self.kokoro.available():
             self.kokoro.start()
-            print(f"Voice: Kokoro {self.kokoro.voice} (neural, local) — warming up; {self.fallback} until ready")
+            print(f"Voice: Kokoro {self.kokoro.voice} (neural, local) — warming up")
         else:
             self.kokoro.failed = True
-            print(f"Voice: {self.fallback} (macOS say). Run setup_voice.sh for the neural voice.")
+            if self.use_kokoro:
+                print("Voice: Kokoro files missing. Run setup_voice.sh to restore speech.")
+            else:
+                print(f"Voice: {self.fallback} (macOS say).")
 
     @property
     def backend(self) -> str:
@@ -234,11 +241,19 @@ class Speaker:
             stop_event,
         )
 
+    def _speak_kokoro(self, text, stop_event=None, on_start=None):
+        if self.kokoro.failed and (stop_event is None or not stop_event.is_set()):
+            if self.kokoro.available() and (self.kokoro.proc is None or self.kokoro.proc.poll() is not None):
+                print("Voice: restarting Kokoro.", flush=True)
+                self.kokoro = _Kokoro()
+                self.kokoro.start()
+        return self.kokoro.say(text, stop_event, on_start=on_start, warm_wait=15)
+
     def announce(self, line: str):
         """Speak lifecycle phrases in the configured voice, allowing for a cold start."""
         print(f"Jarvis: {line}", flush=True)
-        if getattr(config, "TTS_USE_KOKORO", True):
-            if not self.kokoro.say(line, warm_wait=15.0):
+        if self.use_kokoro:
+            if not self._speak_kokoro(line):
                 print("Kokoro unavailable for the Jarvis announcement.", flush=True)
         else:
             self._say(line, None)
@@ -249,19 +264,20 @@ class Speaker:
             return
         self._interrupt.clear()
         combined = _Either(stop_event, self._interrupt)
-        # Separate briefing sentences so a synthesis failure falls back only
-        # for the affected sentence and later sections remain queued.
+        # Separate a briefing into short jobs so it can be interrupted between sentences.
         segments = re.split(r"(?<=[.!?])\s+", spoken) if spoken.startswith("Daily briefing.") else [spoken]
         for segment in segments:
             if combined.is_set():
                 return
-            if not self.kokoro.failed and self.kokoro.say(segment, combined, on_start=on_start):
-                continue
-            if combined.is_set():
-                return
-            if on_start:
-                on_start()
-            self._say(segment, combined)
+            if self.use_kokoro:
+                if not self._speak_kokoro(segment, combined, on_start):
+                    if not combined.is_set():
+                        print("Voice: Kokoro could not speak this reply.", flush=True)
+                    return
+            else:
+                if on_start:
+                    on_start()
+                self._say(segment, combined)
 
 
 class _Either:
