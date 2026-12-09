@@ -1295,7 +1295,10 @@ on run argv
         if (name of chosen as string) is not wantedName or (artist of chosen as string) is not wantedArtist then return "changed"
         if changeKind is "remove_library" then
             delete chosen
-            if (count of (every track of library playlist 1 whose persistent ID is wantedID)) is 0 then return "ok"
+            repeat 5 times
+                if (count of (every track of library playlist 1 whose persistent ID is wantedID)) is 0 then return "ok"
+                delay 0.15
+            end repeat
         else if changeKind is "dislike" or changeKind is "undo_dislike" then
             set wanted to changeKind is "dislike"
             set disliked of chosen to wanted
@@ -1306,6 +1309,16 @@ on run argv
             if favorited of chosen is wanted then return "ok"
         end if
         return "unverified"
+    end tell
+end run
+'''
+
+
+_LIBRARY_HAS_ID = r'''
+on run argv
+    set wantedID to item 1 of argv
+    tell application "Music"
+        return (count of (every track of library playlist 1 whose persistent ID is wantedID)) > 0
     end tell
 end run
 '''
@@ -1328,17 +1341,26 @@ def _change_library_track(action, query):
             return "I couldn't read the track from Apple Music."
         for row in rows.splitlines():
             identifier, sep, details = row.partition("\t")
-            name, separator, art = details.partition("\t")
-            if sep and separator and identifier and (current or _exact_music_track(name, art, title, artist)):
+            name, _, art = details.partition("\t")
+            if sep and identifier and name and (current or _exact_music_track(name, art, title, artist)):
                 matches[identifier] = (name, art, source)
     if not matches:
-        return "There isn't a current track." if current else f"I couldn't find an exact library match for {query}."
+        if current:
+            return "There isn't a current track."
+        if action == "remove_library":
+            return f"No exact match for {query} remains in your library."
+        return f"I couldn't find an exact library match for {query}."
     if len(matches) != 1:
         return f"Several library tracks match {query}. Tell me the exact title and artist."
     identifier, (name, art, source) = next(iter(matches.items()))
     ok, result = osascript(_CHANGE_MUSIC_TRACK, args=[action, identifier, name, art, source], timeout=10)
     suffix = f"{name} by {art}" if art else name
     if not ok or result != "ok":
+        if action == "remove_library":
+            # Music can finish the deletion after the command returns, even
+            # if the original Apple event reported an error. Never delete again.
+            if osascript(_LIBRARY_HAS_ID, args=[identifier], timeout=5) == (True, "false"):
+                return f"Removed {suffix} from your library."
         return f"Music couldn't confirm the change for {suffix}."
     return {
         "remove_library": f"Removed {suffix} from your library.",

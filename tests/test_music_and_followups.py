@@ -259,6 +259,22 @@ class MusicVerificationTests(unittest.TestCase):
                           music.control_music("remove_library", "Princess by Drake"))
         self.assertEqual(script.call_args.kwargs["args"], ["remove_library", "A1", "Princess", "Drake", ""])
 
+    def test_library_removal_rechecks_identity_after_uncertain_reply(self):
+        rows = "A1\tPrincess\tDrake"
+        for present, wording in [("false", "Removed Princess"), ("true", "couldn't confirm")]:
+            with self.subTest(present=present), patch.object(
+                music, "osascript", side_effect=[(True, rows), (False, "timed out"), (True, present)],
+            ) as script:
+                self.assertIn(wording, music.control_music("remove_library", "Princess"))
+                self.assertEqual(script.call_count, 3)
+                self.assertEqual(script.call_args.args[0], music._LIBRARY_HAS_ID)
+                self.assertEqual(script.call_args.kwargs["args"], ["A1"])
+
+    def test_library_removal_accepts_track_without_artist_metadata(self):
+        with patch.object(music, "osascript", side_effect=[(True, "A1\tUntitled"), (True, "ok")]) as script:
+            self.assertIn("Removed Untitled", music.control_music("remove_library", "Untitled"))
+        self.assertEqual(script.call_args.kwargs["args"], ["remove_library", "A1", "Untitled", "", ""])
+
     def test_remove_queue_does_not_delete_before_verifying_a_queue_table(self):
         from jarvis import key_helper, wa_access
 
