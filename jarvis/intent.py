@@ -539,6 +539,64 @@ def _parse_open(low: str):
     return "open_app", {"app": app, "query": query}
 
 
+def _parse_music_controls(text):
+    command = re.sub(r"\s+on apple music$", "", text, flags=re.I)
+    foreground = re.search(r"\s+with music in (?:the )?(?:front|foreground)$", command, re.I)
+    if foreground:
+        command = command[:foreground.start()]
+    remove = re.fullmatch(
+        r"(?:remove|delete|take)\s+(.+?)\s+(?:from|out of|off)\s+(?:my |the )?"
+        r"(queue|up next|library|music library|favou?rites?|favou?rite songs)", command, re.I,
+    )
+    if remove:
+        name, destination = remove.groups()
+        dest = destination.casefold()
+        action = "remove_queue" if dest in {"queue", "up next"} else (
+            "remove_library" if dest.endswith("library") else "unfavourite"
+        )
+        args = {"action": action, "query": name}
+        if foreground and action == "remove_queue":
+            args["foreground"] = True
+        return "control_music", args
+    favourite = re.fullmatch(r"add (.+?) to (?:my |the )?favou?rite(?: songs|s)", command, re.I)
+    choice = re.fullmatch(r"(favou?rite|unfavou?rite|love|unlove|like|unlike|dislike|suggest less like) (.+)", command, re.I)
+    if favourite:
+        return "control_music", {"action": "favourite", "query": favourite[1]}
+    if choice:
+        verb = choice[1].casefold()
+        action = "unfavourite" if verb.startswith("un") else (
+            "dislike" if verb in {"dislike", "suggest less like"} else "favourite"
+        )
+        return "control_music", {"action": action, "query": choice[2]}
+    settings = {
+        r"(?:restart|replay) (?:this |the |current )?(?:song|track)": "restart_track",
+        r"(?:repeat|loop) (?:this |the |current )?(?:song|track)|(?:repeat|loop) one": "repeat_one",
+        r"(?:repeat|loop) (?:all|(?:the )?queue|(?:the )?playlist)": "repeat_all",
+        r"(?:turn|switch) off repeat|repeat off": "repeat_off",
+        r"(?:turn|switch) on shuffle|shuffle on": "shuffle_on",
+        r"(?:turn|switch) off shuffle|shuffle off|stop shuffling": "shuffle_off",
+        r"mute (?:apple )?music": "mute",
+        r"unmute (?:apple )?music": "unmute",
+    }
+    for pattern, action in settings.items():
+        if re.fullmatch(pattern, command, re.I):
+            return "control_music", {"action": action}
+    volume = re.fullmatch(r"(?:set |turn )?(?:the )?(?:apple )?music volume (?:to |at )?(\d{1,3})(?:%| percent)?", command, re.I)
+    if volume:
+        return "control_music", {"action": "volume", "query": volume[1]}
+    seek = re.fullmatch(r"(seek to|jump to|skip forward|fast forward|rewind|go back) (.+)", command, re.I)
+    if seek:
+        clock = re.fullmatch(r"(\d+):([0-5]\d)", seek[2])
+        seconds = int(clock[1]) * 60 + int(clock[2]) if clock else parse_duration(seek[2])
+        if seconds is not None:
+            move = seek[1].casefold()
+            action = "seek" if move.endswith(" to") else "seek_relative"
+            if move in {"rewind", "go back"}:
+                seconds = -seconds
+            return "control_music", {"action": action, "query": str(seconds)}
+    return None
+
+
 def _parse_desk(low: str):
     level = re.search(
         r"(?:set|turn|put|make)?\s*(?:the\s+)?(?:volume|speakers?)\s*(?:to|at)\s*(\d{1,3})",
@@ -747,6 +805,9 @@ def parse(text: str):
         low,
     ):
         return "get_info", {"kind": "system"}
+    music_control = _parse_music_controls(t)
+    if music_control:
+        return music_control
     desk_cmd = _parse_desk(low)
     if desk_cmd:
         return desk_cmd

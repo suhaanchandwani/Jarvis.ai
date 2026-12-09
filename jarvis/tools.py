@@ -128,10 +128,12 @@ TOOL_SCHEMAS = [
         "name": "control_music",
         "description": "Control Apple Music. A named song plays from Favourite Songs if it "
                        "is there, otherwise the library, otherwise the Apple Music catalog. "
-                       "Never shuffled. Do not change or mute the volume. "
+                       "Change shuffle, repeat, or the Music volume only if explicitly requested. "
                        "action: play, pause, next, previous, now_playing, favourites, "
                        "play_song, play_artist, play_album, play_playlist, play_search, play_mood, "
-                       "add_to_queue. "
+                       "add_to_queue, play_next, remove_queue, remove_library, favourite, unfavourite, "
+                       "restart_track, repeat_off, repeat_one, repeat_all, shuffle_on, shuffle_off, "
+                       "volume, mute, unmute, seek, seek_relative. "
                        "Playing a song keeps the rest of its playlist queued. "
                        "Use add_to_queue to append, play_next to play a song next, and resume to continue playback. "
                        "Use play_search with the song title for 'play Die Trying'. "
@@ -139,7 +141,7 @@ TOOL_SCHEMAS = [
                        "Use play_mood for relaxing, focus, workout, or sleep.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string"},
-            "query": {"type": "string"}},
+            "query": {"type": "string", "description": "Track title and optional artist, or seconds/percent for seek and volume."}},
             "required": ["action"]}}},
     {"type": "function", "function": {
         "name": "check_whatsapp",

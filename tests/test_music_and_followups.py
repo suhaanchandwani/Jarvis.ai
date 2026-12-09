@@ -237,6 +237,62 @@ class MusicVerificationTests(unittest.TestCase):
             self.assertEqual(key_helper._queue_from_more(tree, "song_more", True), "unavailable")
         press.assert_called_once_with("song_more", wa_access.attributes["AXPress"])
 
+    def test_named_music_removals_choose_the_explicit_target(self):
+        for phrase, expected in [
+            ("Remove Princess by Drake from the queue", "remove_queue"),
+            ("Take Princess out of my favourites", "unfavourite"),
+            ("Remove this song from my library", "remove_library"),
+        ]:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(intent.parse(phrase)[1]["action"], expected)
+        self.assertEqual(intent.parse("Skip forward 20 seconds"),
+                         ("control_music", {"action": "seek_relative", "query": "20"}))
+        self.assertEqual(intent.parse("Set Music volume to 30 percent")[0], "control_music")
+
+    def test_library_removal_verifies_one_exact_persistent_id(self):
+        rows = "A1\tPrincess\tDrake\nA2\tPrincess\tAnother Singer"
+        with patch.object(music, "osascript", return_value=(True, rows)) as script:
+            self.assertIn("Several library tracks", music.control_music("remove_library", "Princess"))
+        script.assert_called_once()
+        with patch.object(music, "osascript", side_effect=[(True, rows), (True, "ok")]) as script:
+            self.assertIn("Removed Princess by Drake from your library",
+                          music.control_music("remove_library", "Princess by Drake"))
+        self.assertEqual(script.call_args.kwargs["args"], ["remove_library", "A1", "Princess", "Drake", ""])
+
+    def test_remove_queue_does_not_delete_before_verifying_a_queue_table(self):
+        from jarvis import key_helper, wa_access
+
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.attr.return_value = "window"
+        tree.elements.return_value = ["library_table"]
+        tree.text.side_effect = lambda el, key: {
+            ("library_table", "AXRole"): "AXTable", ("library_table", "AXIdentifier"): "trackTable",
+        }.get((el, key), "")
+        with patch("subprocess.check_output", return_value=b"42"), \
+             patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(key_helper, "_post") as post:
+            self.assertEqual(key_helper._remove_music_queue("Princess", "Drake"), "unavailable")
+        post.assert_not_called()
+
+    def test_remove_queue_checks_the_row_disappeared(self):
+        from jarvis import key_helper, wa_access
+
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.text.side_effect = lambda _, key: {"AXRole": "AXButton",
+                                                "AXDescription": "Remove from Queue"}.get(key, "")
+        with patch("subprocess.check_output", return_value=b"42"), \
+             patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(key_helper, "_music_queue_table", return_value="queue"), \
+             patch.object(key_helper, "_music_queue_rows", side_effect=[[("verified_row", ["remove"])], []]), \
+             patch.object(wa_access, "_boolean_value", return_value=True), \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertEqual(key_helper._remove_music_queue("Princess", "Drake"), "ok")
+        press.assert_called_once_with("remove", wa_access.attributes["AXPress"])
+
     def test_favourites_restarts_at_first_playlist_row(self):
         with patch.object(music, "_open_music", return_value=True), \
              patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \

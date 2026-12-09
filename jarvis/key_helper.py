@@ -204,6 +204,130 @@ def _queue_catalog(title, number, prefer_next, artist=""):
     return "unavailable"
 
 
+def _music_queue_table(tree):
+    window = tree.attr(tree.app, "AXFocusedWindow")
+    if not window:
+        return None
+    tables = []
+    for element in tree.elements(window):
+        if tree.text(element, "AXRole") not in {"AXTable", "AXList", "AXOutline"}:
+            continue
+        labels = {tree.text(element, key).casefold() for key in ("AXIdentifier", "AXTitle", "AXDescription")}
+        if labels & {"queuetable", "queuetableview", "playing next", "up next", "play queue", "playback queue"}:
+            tables.append(element)
+    return tables[0] if len(tables) == 1 else None
+
+
+def _music_queue_rows(tree, table, title, artist):
+    from jarvis.music import _exact_music_track
+
+    rows = []
+    for row in tree.children(table):
+        if tree.text(row, "AXRole") != "AXRow":
+            continue
+        cells = [el for cell in tree.children(row) for el in [cell, *tree.children(cell)]]
+        texts = [tree.text(el, "AXValue") or tree.text(el, "AXTitle") for el in cells
+                 if tree.text(el, "AXRole") == "AXStaticText"]
+        if texts and _exact_music_track(texts[0], texts[1] if len(texts) > 1 else "", title, artist):
+            rows.append((row, cells))
+    return rows
+
+
+def _delete_selected_queue_row(tree, pid, table, row):
+    from jarvis.wa_access import CF, P, attributes, count, equal, function, item, release, set_attr
+    from ctypes import c_long, POINTER
+
+    create_array = function(CF, "CFArrayCreate", P, P, POINTER(P), c_long, P)
+    selection = create_array(None, (P * 1)(row), 1, None)
+    if not selection:
+        return False
+    try:
+        if set_attr(table, attributes["AXSelectedRows"], selection):
+            return False
+    finally:
+        release(selection)
+    set_attr(table, attributes["AXFocused"], P.in_dll(CF, "kCFBooleanTrue").value)
+    focus = tree.attr(tree.app, "AXFocusedUIElement")
+    selected = tree.attr(table, "AXSelectedRows")
+    # Delete is also a library command. Send it only to the verified queue
+    # table while that table owns focus and has exactly this row selected.
+    if not focus or not (equal(focus, table) or equal(focus, row)):
+        return False
+    if not selected or count(selected) != 1 or not equal(item(selected, 0), row):
+        return False
+    _post(pid, 51)
+    return True
+
+
+def _remove_music_queue(title, artist):
+    import subprocess
+    from jarvis.wa_access import Tree, attributes, press, _boolean_value
+
+    try:
+        pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "Music"]).split()[0])
+    except (subprocess.CalledProcessError, IndexError, ValueError):
+        return "unavailable"
+    with Tree(pid) as tree:
+        table = _music_queue_table(tree)
+        if table is None:
+            root = tree.attr(tree.app, "AXFocusedWindow")
+            buttons = [el for el in tree.elements(root)
+                       if tree.text(el, "AXRole") in {"AXButton", "AXCheckBox"}
+                       and tree.text(el, "AXIdentifier") in {
+                           "bottomPlayer.queueButton", "Music.miniPlayer.queueButton",
+                           "Music.nowPlaying.footerButton.queue",
+                       }
+                       and tree.text(el, "AXDescription").casefold() == "playing next"]
+            # The same control can be exposed in multiple Music views.
+            buttons = [el for el in buttons if tree.text(el, "AXIdentifier") == "bottomPlayer.queueButton"] or buttons
+            if len(buttons) != 1:
+                return "unavailable"
+            press(buttons[0], attributes["AXPress"])
+            for _ in range(3):
+                table = _music_queue_table(tree)
+                if table is not None:
+                    break
+                time.sleep(0.12)
+        if table is None:
+            return "unavailable"
+        rows = _music_queue_rows(tree, table, title, artist)
+        if len(rows) > 1:
+            return "ambiguous"
+        if not rows:
+            return "missing"
+        row, elements = rows[0]
+        remove = [el for el in elements if tree.text(el, "AXRole") in {"AXButton", "AXMenuItem"}
+                  and any(tree.text(el, key).casefold() in {"remove", "remove from queue", "remove from playing next"}
+                          for key in ("AXTitle", "AXDescription"))]
+        if not remove:
+            more = [el for el in elements if tree.text(el, "AXRole") == "AXButton"
+                    and tree.text(el, "AXDescription").casefold() == "more"]
+            if len(more) == 1:
+                press(more[0], attributes["AXPress"])
+            for _ in range(3 if len(more) == 1 else 0):
+                menu_items = [el for menu in tree.children(more[0]) if tree.text(menu, "AXRole") == "AXMenu"
+                              for el in tree.children(menu) if tree.text(el, "AXRole") == "AXMenuItem"]
+                remove = [el for el in menu_items if tree.text(el, "AXTitle").casefold() in
+                          {"remove", "remove from queue", "remove from playing next"}]
+                if remove:
+                    break
+                time.sleep(0.12)
+        if len(remove) > 1:
+            return "ambiguous"
+        if remove:
+            enabled = tree.attr(remove[0], "AXEnabled")
+            if not enabled or not _boolean_value(enabled) or press(remove[0], attributes["AXPress"]):
+                return "unverified"
+        elif not _delete_selected_queue_row(tree, pid, table, row):
+            return "unavailable"
+        for _ in range(4):
+            refreshed = _music_queue_table(tree)
+            if refreshed is not None and not _music_queue_rows(tree, refreshed, title, artist):
+                return "ok"
+            time.sleep(0.1)
+        return "unverified"
+
+
 def _handle(conn):
     fd = conn.fileno()
     data = b""
@@ -272,6 +396,17 @@ def _handle(conn):
         if root not in sys.path:
             sys.path.insert(0, root)
         conn.sendall((_dismiss_music_now_playing() + "\n").encode())
+        return
+    if cmd.startswith("queue-remove "):
+        import json
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        try:
+            result = _remove_music_queue(*json.loads(cmd[len("queue-remove "):]))
+        except (ImportError, OSError, TypeError, ValueError):
+            result = "unavailable"
+        conn.sendall((result + "\n").encode())
         return
     if cmd.startswith("queue-catalog "):
         import json

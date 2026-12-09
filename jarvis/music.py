@@ -154,8 +154,6 @@ _SIMPLE = {
     "playpause": 'tell application "Music" to playpause',
     "stop": 'tell application "Music" to stop',
     "previous": 'tell application "Music" to previous track',
-    "shuffle_on": 'tell application "Music" to set shuffle enabled to true',
-    "shuffle_off": 'tell application "Music" to set shuffle enabled to false',
 }
 
 _SEARCH_LIBRARY = r'''
@@ -1182,7 +1180,7 @@ _PLAY_ACTIONS = {
     "play", "resume", "playpause", "favourites", "favorites", "favourite_songs",
     "favorite_songs", "play_mix", "play_mood", "play_collection", "play_song",
     "play_artist", "play_album", "play_playlist", "search", "play_search",
-    "add_to_queue", "queue", "play_next",
+    "add_to_queue", "queue", "play_next", "remove_queue",
 }
 
 _MUSIC_WINDOW = """
@@ -1215,7 +1213,7 @@ def _open_music():
     return False
 
 
-def _queue_with_music_in_front(query, prefer_next):
+def _queue_with_music_in_front(operation, query, **options):
     prior = _front_app()
     if not prior:
         return "I couldn't identify the current app to return to after queuing."
@@ -1229,7 +1227,7 @@ def _queue_with_music_in_front(query, prefer_next):
                 if time.monotonic() >= deadline:
                     return "I couldn't bring Music to the front."
                 time.sleep(0.1)
-        return _add_to_queue(query, prefer_next=prefer_next)
+        return operation(query, **options)
     except (OSError, subprocess.TimeoutExpired):
         return "I couldn't open Music to queue the song."
     finally:
@@ -1240,12 +1238,188 @@ def _queue_with_music_in_front(query, prefer_next):
                 pass
 
 
+_MUSIC_TRACK_ROWS = _FIND_LIST + r'''
+on run argv
+    set needle to item 1 of argv
+    set listName to item 2 of argv
+    tell application "Music"
+        set tracksFound to {}
+        if needle is "" then
+            try
+                set tracksFound to {current track}
+            end try
+        else
+            set sourcePlaylist to library playlist 1
+            if listName is not "" then
+                set sourcePlaylist to my findList(listName)
+                if sourcePlaylist is missing value then return ""
+            end if
+            set tracksFound to search sourcePlaylist for needle only songs
+        end if
+        set rows to {}
+        repeat with t in tracksFound
+            try
+                set end of rows to (persistent ID of t as string) & tab & (name of t as string) & tab & (artist of t as string)
+            end try
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return rows as string
+    end tell
+end run
+'''
+
+_CHANGE_MUSIC_TRACK = _FIND_LIST + r'''
+on run argv
+    set changeKind to item 1 of argv
+    set wantedID to item 2 of argv
+    set wantedName to item 3 of argv
+    set wantedArtist to item 4 of argv
+    set listName to item 5 of argv
+    tell application "Music"
+        set matches to every track of library playlist 1 whose persistent ID is wantedID
+        set chosen to missing value
+        if (count of matches) is 1 then
+            set chosen to item 1 of matches
+        else if listName is not "" and changeKind is not "remove_library" then
+            set sourceList to my findList(listName)
+            if sourceList is not missing value then
+                set matches to every track of sourceList whose persistent ID is wantedID
+                if (count of matches) is 1 then set chosen to item 1 of matches
+            end if
+        else if changeKind is not "remove_library" then
+            try
+                if (persistent ID of current track as string) is wantedID then set chosen to current track
+            end try
+        end if
+        if chosen is missing value then return "missing"
+        if (name of chosen as string) is not wantedName or (artist of chosen as string) is not wantedArtist then return "changed"
+        if changeKind is "remove_library" then
+            delete chosen
+            if (count of (every track of library playlist 1 whose persistent ID is wantedID)) is 0 then return "ok"
+        else if changeKind is "dislike" or changeKind is "undo_dislike" then
+            set wanted to changeKind is "dislike"
+            set disliked of chosen to wanted
+            if disliked of chosen is wanted then return "ok"
+        else
+            set wanted to changeKind is "favourite"
+            set favorited of chosen to wanted
+            if favorited of chosen is wanted then return "ok"
+        end if
+        return "unverified"
+    end tell
+end run
+'''
+
+
+def _exact_music_track(name, artist, title, wanted_artist):
+    base = re.sub(r"\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^)\]]+[)\]]\s*$", "", name, flags=re.I)
+    return (_fold_title(title) in {_fold_title(name), _fold_title(base)}
+            and (not wanted_artist or _fold_title(artist) == _fold_title(wanted_artist)))
+
+
+def _change_library_track(action, query):
+    title, artist = _split_song_artist(query)
+    current = title.casefold() in {"", "it", "this song", "this track", "current song", "current track"}
+    names = [""] if current or action != "unfavourite" else list(_favourite_names())
+    matches = {}
+    for source in names:
+        ok, rows = osascript(_MUSIC_TRACK_ROWS, args=["" if current else title, source], timeout=8)
+        if not ok:
+            return "I couldn't read the track from Apple Music."
+        for row in rows.splitlines():
+            identifier, sep, details = row.partition("\t")
+            name, separator, art = details.partition("\t")
+            if sep and separator and identifier and (current or _exact_music_track(name, art, title, artist)):
+                matches[identifier] = (name, art, source)
+    if not matches:
+        return "There isn't a current track." if current else f"I couldn't find an exact library match for {query}."
+    if len(matches) != 1:
+        return f"Several library tracks match {query}. Tell me the exact title and artist."
+    identifier, (name, art, source) = next(iter(matches.items()))
+    ok, result = osascript(_CHANGE_MUSIC_TRACK, args=[action, identifier, name, art, source], timeout=10)
+    suffix = f"{name} by {art}" if art else name
+    if not ok or result != "ok":
+        return f"Music couldn't confirm the change for {suffix}."
+    return {
+        "remove_library": f"Removed {suffix} from your library.",
+        "unfavourite": f"Removed {suffix} from Favourite Songs.",
+        "favourite": f"Added {suffix} to Favourite Songs.",
+        "dislike": f"Music will suggest less like {suffix}.",
+        "undo_dislike": f"Cleared Suggest Less for {suffix}.",
+    }[action]
+
+
+_PLAYBACK_SETTINGS = {
+    "restart_track": ("set player position to 0", "Restarted the song."),
+    "repeat_off": ("set song repeat to off", "Repeat is off."),
+    "repeat_one": ("set song repeat to one", "Repeating this song."),
+    "repeat_all": ("set song repeat to all", "Repeating the queue."),
+    "shuffle_on": ("set shuffle enabled to true", "Shuffle is on."),
+    "shuffle_off": ("set shuffle enabled to false", "Shuffle is off."),
+    "mute": ("set mute to true", "Music muted."),
+    "unmute": ("set mute to false", "Music unmuted."),
+}
+
+
+def _music_setting(action, query):
+    if action in _PLAYBACK_SETTINGS:
+        command, reply = _PLAYBACK_SETTINGS[action]
+    else:
+        try:
+            value = int(query)
+        except ValueError:
+            return "Give me a whole number for that Music setting."
+        if action == "volume":
+            value = max(0, min(100, value))
+            command, reply = f"set sound volume to {value}", f"Music volume set to {value} percent."
+        else:
+            position = str(max(0, value))
+            if action == "seek_relative":
+                position = f"(player position + ({value}))"
+            command = f"set player position to (my clampPosition({position}, duration of current track))"
+            reply = "Moved to that point in the song."
+    script = f'tell application "Music" to {command}'
+    if action in {"seek", "seek_relative"}:
+        script += """
+on clampPosition(positionSeconds, trackLength)
+    if positionSeconds < 0 then return 0
+    if positionSeconds > trackLength then return trackLength
+    return positionSeconds
+end clampPosition
+"""
+    ok, reason = osascript(script, timeout=5)
+    return reply if ok else f"Music couldn't apply that setting. {reason}"
+
+
+def _remove_from_queue(query):
+    import json
+    from . import keys
+
+    title, artist = _split_song_artist(query)
+    if not title or title.casefold() in {"it", "this song", "this track"}:
+        return "Which queued song should I remove?"
+    result = keys.ask("queue-remove " + json.dumps([title, artist]), timeout=10)
+    if result == "ok":
+        return f"Removed {query} from the queue."
+    if result == "ambiguous":
+        return f"Several queued tracks match {query}. Tell me the title and artist."
+    if result == "missing":
+        return f"I couldn't find {query} in the queue."
+    if result == "unavailable" and (app := _front_app()) and app != "com.apple.Music":
+        return "Music didn't expose the queue in the background. Say the same command with Music in front."
+    return f"Music couldn't confirm that {query} was removed from the queue."
+
+
 def control_music(action: str, query: str = "", foreground: bool = False) -> str:
     """Control Apple Music: play, pause, next, previous, now_playing, or play a search query."""
     action = (action or "").strip().lower().replace(" ", "_")
     query = (query or "").strip()
     if action in _PLAY_ACTIONS and not _open_music():
         return "I couldn't open the Apple Music window."
+    if action in {"remove_library", "unfavourite", "favourite", "dislike", "undo_dislike"}:
+        return _change_library_track(action, query)
+    if action in _PLAYBACK_SETTINGS or action in {"seek", "seek_relative", "volume"}:
+        return _music_setting(action, query)
     if action in ("now_playing", "status", "what"):
         ok, text = osascript(_NOW)
         return text if ok else f"Music error: {text}"
@@ -1270,10 +1444,14 @@ def control_music(action: str, query: str = "", foreground: bool = False) -> str
             return "Paused."
         ok2, now = osascript(_NOW)
         return now if ok2 else (text or "Done.")
+    if action == "remove_queue":
+        return _queue_with_music_in_front(_remove_from_queue, query) if foreground else _remove_from_queue(query)
     if action in ("add_to_queue", "queue", "play_next"):
         try:
-            queue = _queue_with_music_in_front if foreground else _add_to_queue
-            return queue(query, prefer_next=action == "play_next")
+            prefer_next = action == "play_next"
+            if foreground:
+                return _queue_with_music_in_front(_add_to_queue, query, prefer_next=prefer_next)
+            return _add_to_queue(query, prefer_next=prefer_next)
         except _FavouritesReadError as error:
             return str(error)
     if action in ("play_mix", "play_mood", "play_collection"):

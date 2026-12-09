@@ -408,6 +408,11 @@ class Brain:
                     }
                 if intent.messaging_lock(text) and name == "control_music":
                     result = "Not a music request."
+                elif name == "control_music" and str(args.get("action", "")).strip().casefold().replace(" ", "_") in {
+                    "remove_library", "remove_queue", "unfavourite",
+                }:
+                    # Explicit removal commands already ran via intent.handle.
+                    result = "Ask for the exact song and where to remove it from."
                 else:
                     if name == "desk":
                         from . import desk as desk_mod
