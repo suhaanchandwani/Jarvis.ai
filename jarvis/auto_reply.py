@@ -92,6 +92,8 @@ def _personal_question(message):
 
 
 def _draft(history, message):
+    if re.fullmatch(r"(?:bye|goodbye|good ?night|stop(?: (?:replying|messaging me))?|leave me alone)[.! ]*", message, re.I):
+        return "stop", ""
     if _personal_question(message):
         return "ask", ""
     if (history and history[-1][0] == "me"
@@ -103,7 +105,7 @@ def _draft(history, message):
         return "reply", style.get("acknowledgement") or ("ok" if style.get("lowercase_openings_percent", 0) > 50 else "Ok")
     response = requests.post(config.OLLAMA_URL + "/api/chat", timeout=40, json={
         "model": config.LLM_MODEL, "stream": False, "format": "json",
-        "options": {"temperature": 0.2},
+        "options": {"temperature": 0.2, "num_predict": 100},
         "messages": [
             {"role": "system", "content": (
                 'Return JSON {"action":"reply|clarify|ask|stop","text":"..."}. Write one short, casual chat reply. '
@@ -148,7 +150,7 @@ def poll():
     now = time.monotonic()
     if not _chats or now < _next_poll:
         return
-    _next_poll = now + 4
+    _next_poll = now + 1.5
     from .routines import focus_active
     for contact, session in list(_chats.items()):
         start = session["started"]

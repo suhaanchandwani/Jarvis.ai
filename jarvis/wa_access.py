@@ -178,6 +178,17 @@ def _field_focused(tree, field):
     return bool(value and _boolean_value(value))
 
 
+def _type_field(tree, field, pid, text, post, *, replace=False):
+    # Control characters can trigger shortcuts or submission in Catalyst.
+    if any(c in text for c in "\r\n\t") or not _field_focused(tree, field):
+        return False
+    if replace:
+        post(pid, 0, True)
+    for i in range(0, len(text), 10):
+        post(pid, 0, text=text[i:i+10])
+    return True
+
+
 def _write_field(tree, field, pid, text, post, *, replace=False):
     """AX first. Fall back only on an identified, app-local focused input."""
     value = create_string(None, text.encode(), 0x08000100)
@@ -192,16 +203,7 @@ def _write_field(tree, field, pid, text, post, *, replace=False):
             # Catalyst search may report success without changing the field.
     finally:
         release(value)
-    if any(c in text for c in "\r\n\t"):
-        return False  # Multiline input must use AXValue to avoid an accidental submit.
-    if not _field_focused(tree, field):
-        return False
-    if replace:
-        post(pid, 0, True)
-    # Bound each event's UTF-16 payload and keep surrogate pairs together.
-    for i in range(0, len(text), 10):
-        post(pid, 0, text=text[i:i+10])
-    return True
+    return _type_field(tree, field, pid, text, post, replace=replace)
 
 
 def _is_chat_search(tree, element):
@@ -229,12 +231,13 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
 
     if cancelled():
         return "owner returned"
-    if incoming and not body and incoming_previews(unread=True, target=contact).get(contact) != incoming:
+    if incoming and incoming_previews(unread=True, target=contact).get(contact) != incoming:
         return "message changed"
 
     opened = written = submitted = searched = False
     search_started = None
-    composer_focus_requested = False
+    composer_focus_requested = retyped = False
+    incoming_snapshot = None
     search_pressed = search_shortcut = backed_out = cleared_search = False
     reopened = requested_chats = False
     row_pressed_at = None
@@ -273,6 +276,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             group_header = False
             generic_group_label = ""
             outgoing_labels = []
+            transcript = []
             elements = tree.elements(skip_messages=True) if for_call else tree.elements()
             for el in elements:
                 role = tree.text(el, "AXRole")
@@ -301,7 +305,10 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 description = tree.text(el, "AXDescription")
                 desc = description.casefold()
                 if role == "AXStaticText" and body:
-                    outgoing_labels.append(description)
+                    if desc.startswith(("your message, ", "replying to ")):
+                        outgoing_labels.append(description)
+                    if incoming and ("received from " in desc or "your message, " in desc):
+                        transcript.append(description)
                 if role == "AXGroup":
                     for prefix in ("messages in chat with ", "messages in group chat ", "messages in group "):
                         if desc.startswith(prefix):
@@ -356,7 +363,9 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 confirmed = False
             saw_window |= window
             if cancelled():
-                return "owner returned"
+                return "unverified" if submitted else "owner returned"
+            if written and not correct:
+                return "unverified" if submitted else "draft could not be sent"
             # Closing the last window leaves WhatsApp running. Request a
             # background reopen before searching or writing into any chat.
             if not saw_window and not reopened and time.monotonic() - start >= 1:
@@ -379,9 +388,6 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                         return "chats unavailable"
                 time.sleep(0.25)
                 continue
-            if correct and incoming and body and not submitted:
-                if preview(contact) != "them: " + incoming[0] or cancelled():
-                    return "message changed"
             if correct and not body and (len(fields) == 1 or (for_call and resolved_chat.casefold() in call_labels)):
                 if for_call:
                     if resolved_chat.casefold() != target and len(rows) > 1:
@@ -453,17 +459,31 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             elif correct and len(fields) == 1 and not submitted:
                 field = fields[0]
                 current = tree.text(field, "AXValue")
+                if incoming and not written:
+                    if preview(contact) != "them: " + incoming[0] or cancelled():
+                        return "message changed"
+                    incoming_snapshot = transcript
+                elif incoming and transcript != incoming_snapshot:
+                    return "message changed"
                 if written and current == body_clean:
                     before_send = outgoing + int(confirmed)
                     if len(buttons) == 1:
                         if press(buttons[0], attributes["AXPress"]):
                             return "unverified"
                         submitted = True
+                    elif not buttons and not retyped:
+                        # AXValue can update the visible text without notifying
+                        # WhatsApp. Replace only the draft written by this attempt.
+                        if _type_field(tree, field, pid, body, post, replace=True):
+                            retyped = True
+                        elif not composer_focus_requested and tree.text(field, "AXIdentifier") == "ChatBar_ComposerTextView":
+                            composer_focus_requested = True
+                            if press(field, attributes["AXPress"]) != 0:
+                                return "draft could not be sent"
+                        else:
+                            return "draft could not be sent"
                     elif not buttons:
-                        if not _field_focused(tree, field):
-                            return "composer unavailable"
-                        post(pid, 36)
-                        submitted = True
+                        return "draft could not be sent"
                 elif not written and not current:
                     if _write_field(tree, field, pid, body, post):
                         written = True
@@ -475,7 +495,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                         return "composer unavailable"
                 elif current and not written:
                     return "another draft is open"
-        time.sleep(0.25)
+        time.sleep(0.12 if written else 0.25)
     if submitted:
         return "unverified"
     if requested_chats and not chats_visible:

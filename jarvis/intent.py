@@ -905,6 +905,8 @@ def parse(text: str):
     if _is_messaging(t):
         follow = re.search(
             r"[, ]+and\s+(?:(?:please|then)\s+)?(?:keep (?:on )?(?:convincing|asking|messaging|texting)|"
+            r"keep (?:on )?(?:talking|chatting) (?:to|with) (?:him|her|them)\b|"
+            r"hold the conversation\b|continue the conversation\b|"
             r"persist\b|(?:keep (?:on )?)?(?:reply(?:ing)?|respond(?:ing)?) to (?:his|her|their) (?:replies|messages))\b.*$",
             t, re.I,
         )
@@ -933,7 +935,7 @@ def parse(text: str):
                 # Only the finished question is eligible to retry.
                 remember_send("", "")
             else:
-                punctuation = re.search(r"[?!]+$", text.strip())
+                punctuation = re.search(r"[?!]+$", t if follow else text.strip())
                 if punctuation:
                     body += punctuation[0]
                 remember_send(who, body)

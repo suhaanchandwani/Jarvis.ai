@@ -302,26 +302,21 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
         return keys.ask("wa-background " + json.dumps([name, content, *options]), timeout=35)
 
     locked_message = "Unlock your Mac so Jarvis can use the WhatsApp chat window. The message wasn't sent."
-    status = request("")
+    status = request(body)
     if status == "screen locked":
         return "Unlock your Mac so Jarvis can place the WhatsApp call." if for_call else locked_message
     if for_call and status.startswith("ready "):
         return status
-    if status != "ready":
-        if status in {"chat or composer unavailable", "search unavailable"}:
-            return "missing"
-        if status in {"ambiguous chat", "number not registered"}:
-            return status
-        if status == "chats unavailable":
-            return "I couldn't access WhatsApp’s Chats search."
-        if status == "window unavailable":
-            return "WhatsApp opened, but its chat window wasn't ready. The message wasn't sent."
-        return f"I couldn't prepare the WhatsApp chat for {name}."
+    if status in {"chat or composer unavailable", "search unavailable"}:
+        return "missing"
+    if status in {"ready", "ambiguous chat", "number not registered"}:
+        return status
+    if status == "chats unavailable":
+        return "I couldn't access WhatsApp’s Chats search."
+    if status == "window unavailable":
+        return "WhatsApp opened, but its chat window wasn't ready. The message wasn't sent."
     if not body:
-        return "ready"
-    status = request(body)
-    if status == "screen locked":
-        return locked_message
+        return f"I couldn't prepare the WhatsApp chat for {name}."
     if status == "sent":
         global LAST_CONTACT
         LAST_CONTACT = name

@@ -29,6 +29,15 @@ class CommandTests(unittest.TestCase):
 
 
 class FollowUpTests(unittest.TestCase):
+    def test_conversation_instruction_is_not_message_text(self):
+        self.assertEqual(intent.parse("tell Alex that I am not and keep on talking to him"),
+                         ("check_whatsapp", {"action": "send", "contact": "Alex",
+                                             "body": "I am not", "follow_up": True}))
+        self.assertEqual(intent.parse("tell Alex that I am not")[1],
+                         {"action": "send", "contact": "Alex", "body": "I am not"})
+        self.assertEqual(intent.parse("message Alex saying stay and keep talking to him")[1]["body"],
+                         "stay and keep talking to him")
+
     def test_vague_answer_to_time_question_gets_a_relevant_followup(self):
         with patch.object(auto_reply.requests, "post") as model:
             self.assertEqual(
