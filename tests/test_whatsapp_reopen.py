@@ -315,6 +315,14 @@ class WhatsAppReopenTests(unittest.TestCase):
             self.assertTrue(wa_access._close_chat(tree))
         press.assert_called_once_with("chat_close", wa_access.attributes["AXPress"])
 
+    def test_single_line_composer_uses_native_edit_events(self):
+        post = Mock()
+        with patch.object(wa_access, "set_attr") as set_value, \
+             patch.object(wa_access, "_field_focused", return_value=True):
+            self.assertTrue(wa_access._write_field(Mock(), 42, 99, "hello", post))
+        set_value.assert_not_called()
+        post.assert_called_once_with(99, 0, text="hello")
+
     def test_existing_draft_is_never_reused(self):
         chat = ChatWindow(True)
         with patch.object(chat, "text", side_effect=lambda e, k: "hello" if (e, k) == ("composer", "AXValue") else ChatWindow.text(chat, e, k)), \

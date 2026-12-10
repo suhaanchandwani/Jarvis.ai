@@ -190,7 +190,9 @@ def _type_field(tree, field, pid, text, post, *, replace=False):
 
 
 def _write_field(tree, field, pid, text, post, *, replace=False):
-    """AX first. Fall back only on an identified, app-local focused input."""
+    """Use native editing for a single-line composer so Catalyst enables Send."""
+    if not replace and not any(c in text for c in "\r\n\t"):
+        return _type_field(tree, field, pid, text, post)
     value = create_string(None, text.encode(), 0x08000100)
     if not value:
         return False
@@ -524,7 +526,9 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                         else:
                             return "draft could not be sent"
                     elif not buttons:
-                        return "draft could not be sent"
+                        # Catalyst updates the toolbar asynchronously after editing.
+                        # Poll until the existing deadline without typing again.
+                        pass
                 elif not written and not current:
                     if _write_field(tree, field, pid, body, post):
                         written = True

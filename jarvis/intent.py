@@ -936,7 +936,11 @@ def parse(text: str):
                 remember_send("", "")
             else:
                 punctuation = re.search(r"[?!]+$", t if follow else text.strip())
-                if punctuation:
+                wrapper_question = (
+                    re.match(r"^(?:could|would|can) you\b", text.strip(), re.I)
+                    and re.match(r"^i(?:['’]m| am| will|['’]ll)\b", body, re.I)
+                )
+                if punctuation and not (wrapper_question and punctuation[0] == "?"):
                     body += punctuation[0]
                 remember_send(who, body)
             args = {"action": "send", "contact": who, "body": body}
