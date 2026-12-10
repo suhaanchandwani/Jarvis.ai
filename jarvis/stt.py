@@ -40,7 +40,7 @@ def _model_path(model):
         cached = Path(snapshot_download(model, local_files_only=True))
     except LocalEntryNotFoundError:
         return model
-    if (cached / "config.json").is_file() and (cached / "weights.npz").is_file():
+    if (cached / "config.json").is_file() and any((cached / name).is_file() for name in ("weights.safetensors", "weights.npz")):
         return str(cached)
     return model
 
@@ -81,7 +81,7 @@ def transcribe(audio_int16: np.ndarray, *, reply=False, followup=False) -> str:
         without_timestamps=True,
         fp16=True,
         condition_on_previous_text=False,
-        initial_prompt=None if reply else vocab.whisper_prompt(),
+        initial_prompt=None if reply or followup else vocab.whisper_prompt(),
         no_speech_threshold=0.55,
         compression_ratio_threshold=2.4,
         logprob_threshold=-1.0,

@@ -480,7 +480,7 @@ _ABOUT = re.compile(
 
 _ABOUT_LINE = (
     "I am an AI made by Suhaan Chandwani. I run on this Mac. "
-    "I hear you with Whisper Small, the English model. "
+    "I hear you with Whisper large-v3-turbo. "
     "I think with Qwen 2.5, the 7 billion parameter model, through Ollama. "
     "I speak with Kokoro, a British voice. "
     "I wake when you say hey Jarvis."

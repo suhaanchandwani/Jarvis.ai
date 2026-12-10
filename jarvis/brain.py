@@ -354,13 +354,22 @@ class Brain:
             self._remember(text, fast, "cmd")
             return fast
         if intent.looks_at_screen(text) or (
-            self._last_kind == "screen" and self.screen and intent.parse(text) is None
+            self._last_kind == "screen" and self.screen and _is_followup(text)
         ):
             return self._from_screen(text)
         if _is_math(text) or (self._last_kind == "math" and _is_followup(text)):
             return self._from_math(text)
-        if _is_followup(text) and self._last_kind == "web":
-            return self._from_web(text)
+        recall = len(self.history) > 1 and re.search(
+            r"^(?:(?:actually|no)[, ]+)?i meant\b|\b(?:the (?:first|second|third|last) "
+            r"(?:one|option)|what did (?:you|i) (?:say|mean)|what was (?:its|their) name again)\b",
+            text, re.I,
+        )
+        if recall and not intent.messaging_lock(text):
+            message = self._chat(None, messages=[self.history[0], *self._recent(),
+                                                 {"role": "user", "content": text}])
+            spoken = flavor(message.get("content") or "Which one did you mean?")
+            self._remember(text, spoken, "chat")
+            return spoken
         if _needs_web(text) and not _is_followup(text):
             return self._from_web(text)
         tools = self._tools_for(text)
@@ -378,6 +387,7 @@ class Brain:
                     self._trim()
                     self._save()
                     return retry
+                self.history.pop()  # Store the final conversational reply once below.
                 break
             for c in calls:
                 fn = c.get("function") or c

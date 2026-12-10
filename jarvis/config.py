@@ -14,7 +14,7 @@ WAKE_THRESHOLD = 0.45
 WAKE_SOFT_THRESHOLD = 0.34
 
 # English-only small: far better titles than base, still light on 16 GB.
-WHISPER_MODEL = "mlx-community/whisper-small.en-mlx"
+WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 WHISPER_PROMPT = (
     "Hey Jarvis. WhatsApp Mum. Pops. Apple Music. "
     "Solar Eclipse. Passionfruit. Die Trying. Drake. Gmail."
@@ -25,9 +25,9 @@ LLM_MODEL = "qwen2.5:7b"
 
 # Wait to START talking after wake; stop soon after you finish.
 SILENCE_RMS = 180
-SILENCE_SECONDS = 0.7
+SILENCE_SECONDS = 1.05
 MIN_LISTEN_SECONDS = 0.8
-MAX_RECORD_SECONDS = 14
+MAX_RECORD_SECONDS = 30
 NO_SPEECH_TIMEOUT = 6
 WAKE_REPLY_TIMEOUT = 3
 FOLLOWUP_REPLY_TIMEOUT = 8
@@ -46,7 +46,7 @@ SYSTEM_PROMPT = (
     "British flavour is welcome. Address the user as sir only when it fits naturally. "
     "Suhaan Chandwani created you. If asked who made, built, or created you, say "
     "Suhaan Chandwani. If asked to tell more about yourself, say you are an AI made by "
-    "Suhaan Chandwani, you hear with Whisper Small English, you think with Qwen 2.5 "
+    "Suhaan Chandwani, you hear with Whisper large-v3-turbo, you think with Qwen 2.5 "
     "7 billion through Ollama, and you speak with Kokoro. "
     "Never announce that you will do something; call the tool first, then remark on "
     "the result. "
