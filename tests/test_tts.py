@@ -1,5 +1,9 @@
+import queue
+import runpy
+import sys
 import unittest
-from unittest.mock import Mock, patch
+from pathlib import Path
+from unittest.mock import Mock, call, patch
 
 from jarvis import tts
 
@@ -30,6 +34,61 @@ class VoiceTests(unittest.TestCase):
             with patch.object(speaker, "_say") as daniel:
                 speaker.speak("Hello.")
         daniel.assert_not_called()
+
+
+class VoiceOutputTests(unittest.TestCase):
+    def test_failed_audio_job_is_not_played_in_pieces_and_next_job_recovers(self):
+        class AudioError(Exception):
+            pass
+
+        sounddevice = Mock(PortAudioError=AudioError)
+        with patch.dict(sys.modules, {"sounddevice": sounddevice, "numpy": Mock(), "kokoro_onnx": Mock()}):
+            module = runpy.run_path(str(Path(tts.__file__).with_name("tts_server.py")))
+        player_class = module["Player"]
+        broken = Mock()
+        broken.write.side_effect = AudioError("device disconnected")
+        healthy = Mock()
+        healthy.active = False
+        sounddevice.OutputStream.side_effect = [broken, healthy]
+        with patch("threading.Thread"):
+            player = player_class(24000, device="test output")
+
+        def queued_events():
+            yield ("audio", 0, ([0], 1))
+            yield ("audio", 0, ([1], 1))
+            yield ("done", 0, 1)
+            player.stop()
+            yield ("audio", 1, ([2], 2))
+            yield ("done", 1, 2)
+            player.stop()
+            yield ("audio", 2, ([3], 3))
+            yield ("done", 2, 3)
+        with patch.object(player.q, "get_nowait", side_effect=queue.Empty), \
+             patch.object(player.q, "get", side_effect=queued_events()), \
+             patch.dict(player_class._loop.__globals__, {"emit": Mock()}) as globals_:
+            with self.assertRaises(StopIteration):
+                player._loop()
+            self.assertEqual(globals_["emit"].call_args_list,
+                             [call(ev="chunk_failed", id=1), call(ev="done", id=1),
+                              call(ev="done", id=2), call(ev="done", id=3)])
+        broken.close.assert_called_once()
+        self.assertEqual(healthy.write.call_args_list, [call([2]), call([3])])
+        self.assertEqual(healthy.start.call_count, 2)
+        self.assertEqual(healthy.stop.call_count, 2)
+        self.assertEqual(sounddevice.OutputStream.call_count, 2)
+
+    def test_parent_detects_partial_playback_as_failure(self):
+        voice = tts._Kokoro()
+        voice.ready.set()
+
+        def send(msg):
+            job = voice._events[msg["id"]]
+            for event in ("start", "chunk_failed", "done"):
+                job[event].set()
+            return True
+
+        with patch.object(voice, "_send", side_effect=send):
+            self.assertFalse(voice.say("Long reply."))
 
 
 if __name__ == "__main__":

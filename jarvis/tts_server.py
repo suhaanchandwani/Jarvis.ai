@@ -28,8 +28,12 @@ _OUT_LOCK = threading.Lock()
 
 def emit(**obj):
     with _OUT_LOCK:
-        sys.stdout.write(json.dumps(obj) + "\n")
-        sys.stdout.flush()
+        try:
+            sys.stdout.write(json.dumps(obj) + "\n")
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # The parent closed its side of the protocol. No further audio is useful.
+            os._exit(0)
 
 
 def _split(text: str):
@@ -66,33 +70,65 @@ class Player:
         self.q: "queue.Queue" = queue.Queue()
         self.gen = 0
         self.playing = False
-        self.stream = sd.OutputStream(device=device, samplerate=sr, channels=1, dtype="float32", blocksize=1024)
-        self.stream.start()
+        self.stream = self._open_stream()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
 
+    def _open_stream(self):
+        stream = sd.OutputStream(device=self.device, samplerate=self.sr, channels=1,
+                                 dtype="float32", blocksize=1024)
+        try:
+            stream.start()
+        except sd.PortAudioError:
+            stream.close()
+            raise
+        return stream
+
+    def _discard_stream(self):
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except sd.PortAudioError:
+                pass
+
+    def _play(self, samples, gen):
+        self.playing = True
+        try:
+            if self.stream is None:
+                self.stream = self._open_stream()
+            elif not self.stream.active:
+                self.stream.start()
+            for i in range(0, len(samples), 2048):
+                if gen != self.gen:
+                    break
+                self.stream.write(samples[i:i + 2048])
+        finally:
+            self.playing = False
+
     def _loop(self):
+        failed_generation = None
         while True:
             kind, gen, payload = self.q.get()
             if gen != self.gen:
                 continue
             if kind == "audio":
-                self.playing = True
-                i, step = 0, 2048
+                if gen == failed_generation:
+                    continue
                 samples, job_id = payload
-                while i < len(samples) and gen == self.gen:
-                    try:
-                        self.stream.write(samples[i:i + step])
-                    except Exception:
+                try:
+                    self._play(samples, gen)
+                except sd.PortAudioError:
+                    if gen == self.gen:
+                        self._discard_stream()
+                        failed_generation = gen
                         emit(ev="chunk_failed", id=job_id)
-                        break
-                    i += step
-                self.playing = False
             elif kind == "done":
-                if self.device is not None:
+                if self.device is not None and self.stream is not None and gen != failed_generation:
                     try:
                         self.stream.stop()  # Wait for queued samples before hanging up.
-                    except Exception:
+                    except sd.PortAudioError:
+                        self._discard_stream()
                         emit(ev="chunk_failed", id=payload)
                 emit(ev="done", id=payload)
 
@@ -103,11 +139,11 @@ class Player:
                 self.q.get_nowait()
         except queue.Empty:
             pass
-        if self.playing:  # restarting CoreAudio costs ~0.4s; only do it to cut speech off
+        stream = self.stream
+        if self.playing and stream is not None:
             try:
-                self.stream.abort()
-                self.stream.start()
-            except Exception:
+                stream.abort()
+            except sd.PortAudioError:
                 pass
 
 

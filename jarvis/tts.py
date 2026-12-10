@@ -173,14 +173,12 @@ class _Kokoro:
                     slot["done"].wait(0.5)
                     break
                 if self.failed:
-                    return started and self.output_device is None
+                    return False
             if not started and on_start and slot["start"].is_set():
                 on_start()
         finally:
             self._events.pop(jid, None)
-        if self.output_device is not None:
-            return slot["start"].is_set() and not (slot["chunk_failed"].is_set() or self.failed)
-        return not (slot["chunk_failed"].is_set() or self.failed) or slot["start"].is_set()
+        return slot["start"].is_set() and not (slot["chunk_failed"].is_set() or self.failed)
 
     def stop(self):
         if self.proc is not None and not self.failed:
