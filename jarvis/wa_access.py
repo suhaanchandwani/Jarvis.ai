@@ -236,7 +236,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
 
     opened = written = submitted = searched = False
     search_started = None
-    composer_focus_requested = retyped = False
+    composer_focus_requested = send_focus_requested = retyped = False
     incoming_snapshot = None
     search_pressed = search_shortcut = backed_out = cleared_search = False
     reopened = requested_chats = False
@@ -468,6 +468,16 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 if written and current == body_clean:
                     before_send = outgoing + int(confirmed)
                     if len(buttons) == 1:
+                        # Catalyst can expose Send yet ignore AXPress until
+                        # the confirmed chat's composer holds app-local focus.
+                        if not _field_focused(tree, field):
+                            if (send_focus_requested
+                                    or tree.text(field, "AXIdentifier") != "ChatBar_ComposerTextView"
+                                    or press(field, attributes["AXPress"]) != 0):
+                                return "draft could not be sent"
+                            send_focus_requested = True
+                            time.sleep(0.12)
+                            continue
                         if press(buttons[0], attributes["AXPress"]):
                             return "unverified"
                         submitted = True

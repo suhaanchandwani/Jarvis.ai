@@ -191,14 +191,16 @@ class WhatsAppReopenTests(unittest.TestCase):
         for copies, expected in [(1, "unverified"), (2, "sent")]:
             with self.subTest(copies=copies), \
                  patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
-                 patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 3, 16]), \
+                 patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 3, 4, 16]), \
                  patch.object(wa_access.time, "sleep"), \
-                 patch.object(wa_access, "Tree", side_effect=[Chat("", 1), Chat("hello", 1), Chat("", copies)]), \
+                 patch.object(wa_access, "Tree", side_effect=[Chat("", 1), Chat("hello", 1),
+                                                             Chat("hello", 1), Chat("", copies)]), \
                  patch.object(wa_access, "_write_field", return_value=True) as write, \
+                 patch.object(wa_access, "_field_focused", side_effect=[False, True]), \
                  patch.object(wa_access, "press", return_value=0) as press:
                 self.assertEqual(wa_access.send("Example", "hello", Mock()), expected)
                 write.assert_called_once()
-                press.assert_called_once()
+                self.assertEqual([c.args[0] for c in press.call_args_list], ["composer", "send"])
 
     def test_retypes_ghost_draft_and_waits_for_the_real_send_button(self):
         class Chat(ChatWindow):
@@ -263,6 +265,7 @@ class WhatsAppReopenTests(unittest.TestCase):
                  patch.object(wa_access, "incoming_previews", return_value={"Example": incoming}), \
                  patch.object(wa_access, "preview", return_value="them: later") as preview, \
                  patch.object(wa_access, "_write_field", return_value=True), \
+                 patch.object(wa_access, "_field_focused", return_value=True), \
                  patch.object(wa_access, "press", return_value=0) as click:
                 self.assertEqual(wa_access.send("Example", "okay", Mock(), incoming=incoming), expected)
                 self.assertEqual(click.call_count, int(not changed))
