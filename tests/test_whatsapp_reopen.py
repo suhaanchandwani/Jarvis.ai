@@ -191,7 +191,7 @@ class WhatsAppReopenTests(unittest.TestCase):
         for copies, expected in [(1, "unverified"), (2, "sent")]:
             with self.subTest(copies=copies), \
                  patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
-                 patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 3, 4, 16]), \
+                 patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 3, 3.1, 4, 16]), \
                  patch.object(wa_access.time, "sleep"), \
                  patch.object(wa_access, "Tree", side_effect=[Chat("", 1), Chat("hello", 1),
                                                              Chat("hello", 1), Chat("", copies)]), \
@@ -233,6 +233,34 @@ class WhatsAppReopenTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs, {"text": "hello"})
         click.assert_called_once_with("send", wa_access.attributes["AXPress"])
 
+    def test_background_send_can_use_targeted_return_once_for_a_stalled_draft(self):
+        class Chat(ChatWindow):
+            def __init__(self, draft):
+                super().__init__(True)
+                self.draft = draft
+
+            def elements(self):
+                return (*super().elements(), "send")
+
+            def text(self, element, key):
+                return {
+                    ("composer", "AXValue"): self.draft,
+                    ("send", "AXRole"): "AXButton",
+                    ("send", "AXIdentifier"): "ChatBar_SendButton",
+                }.get((element, key), super().text(element, key))
+
+        post = Mock()
+        with patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
+             patch.object(wa_access.time, "monotonic", side_effect=[0, 1, 2, 2.1, 3, 3.1, 4, 16]), \
+             patch.object(wa_access.time, "sleep"), \
+             patch.object(wa_access, "Tree", side_effect=[Chat(""), Chat("hello"), Chat("hello"), Chat("hello")]), \
+             patch.object(wa_access, "_write_field", return_value=True), \
+             patch.object(wa_access, "_field_focused", return_value=True), \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertEqual(wa_access.send("Example", "hello", post), "unverified")
+        press.assert_called_once_with("send", wa_access.attributes["AXPress"])
+        post.assert_called_once_with(42, 36)
+
     def test_auto_reply_rechecks_history_even_when_sidebar_becomes_draft(self):
         class Chat(ChatWindow):
             def __init__(self, stage, changed):
@@ -270,6 +298,22 @@ class WhatsAppReopenTests(unittest.TestCase):
                 self.assertEqual(wa_access.send("Example", "okay", Mock(), incoming=incoming), expected)
                 self.assertEqual(click.call_count, int(not changed))
                 preview.assert_called_once_with("Example")
+
+    def test_delegation_closes_the_chat_without_closing_its_window(self):
+        tree = Mock(app="whatsapp")
+        tree.elements.return_value = ("window_close", "chat_close")
+        tree.attr.side_effect = lambda el, key: {"AXMenuBar": "menu", "AXEnabled": "enabled"}.get(key)
+        tree.text.side_effect = lambda el, key: {
+            ("window_close", "AXRole"): "AXMenuItem",
+            ("window_close", "AXTitle"): "Close",
+            ("chat_close", "AXRole"): "AXMenuItem",
+            ("chat_close", "AXTitle"): "Close Chat",
+            ("chat_close", "AXIdentifier"): "close_chat",
+        }.get((el, key), "")
+        with patch.object(wa_access, "_boolean_value", return_value=True), \
+             patch.object(wa_access, "press", return_value=0) as press:
+            self.assertTrue(wa_access._close_chat(tree))
+        press.assert_called_once_with("chat_close", wa_access.attributes["AXPress"])
 
     def test_existing_draft_is_never_reused(self):
         chat = ChatWindow(True)

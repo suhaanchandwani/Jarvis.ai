@@ -222,6 +222,20 @@ def _without_chat_suffix(name):
 _SPOKEN_DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 
+def _close_chat(tree):
+    menu = tree.attr(tree.app, "AXMenuBar")
+    if menu is None:
+        return False
+    for element in tree.elements(menu):
+        if (tree.text(element, "AXRole") == "AXMenuItem"
+                and tree.text(element, "AXIdentifier") == "close_chat"
+                and tree.text(element, "AXTitle") == "Close Chat"):
+            enabled = tree.attr(element, "AXEnabled")
+            return bool(enabled and _boolean_value(enabled)
+                        and press(element, attributes["AXPress"]) == 0)
+    return False
+
+
 def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
@@ -243,6 +257,8 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
     row_pressed_at = None
     search_only = False
     before_send = 0
+    send_pressed_at = None
+    keyboard_send = False
     saw_window = False
     body_clean = clean(body)
     for_call = for_call and not body and not linked_number
@@ -448,10 +464,25 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                     return "chats unavailable"
                 time.sleep(0.25)
                 continue
-            if submitted and correct and (outgoing + int(confirmed) > before_send) and len(fields) == 1 and not tree.text(fields[0], "AXValue"):
-                if leave and correct and not cancelled():
-                    post(pid, 53)
-                return "sent"
+            if submitted and correct and len(fields) == 1:
+                current = tree.text(fields[0], "AXValue")
+                after_send = outgoing + int(confirmed)
+                if after_send > before_send and not current:
+                    # Otherwise an open chat can mark the next reply read
+                    # before the delegated unread watcher sees it.
+                    if leave and not cancelled() and not _close_chat(tree):
+                        post(pid, 53)
+                    return "sent"
+                # Some background Catalyst windows acknowledge AXPress but leave
+                # Send and the exact pending draft in place. Only use Return
+                # once, with the same focused composer and no outgoing evidence.
+                if (not keyboard_send and current == body_clean and after_send == before_send
+                        and len(buttons) == 1 and tree.text(buttons[0], "AXIdentifier") == "ChatBar_SendButton"
+                        and (not incoming or transcript == incoming_snapshot)
+                        and time.monotonic() - send_pressed_at >= 0.8
+                        and _field_focused(tree, fields[0])):
+                    post(pid, 36)
+                    keyboard_send = True
             if not linked_number and not correct and not opened and len(rows) == 1:
                 opened = press(rows[0], attributes["AXPress"]) == 0
                 if opened:
@@ -478,9 +509,9 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                             send_focus_requested = True
                             time.sleep(0.12)
                             continue
-                        if press(buttons[0], attributes["AXPress"]):
-                            return "unverified"
+                        press(buttons[0], attributes["AXPress"])
                         submitted = True
+                        send_pressed_at = time.monotonic()
                     elif not buttons and not retyped:
                         # AXValue can update the visible text without notifying
                         # WhatsApp. Replace only the draft written by this attempt.
