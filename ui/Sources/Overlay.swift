@@ -72,6 +72,9 @@ final class OverlayController {
             }
         }
         let wasVisible = isVisible
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current {
+            model.send?(["type": "page_source", "bundle": front.bundleIdentifier ?? ""])
+        }
         if focus {
             if !wasVisible, let front = NSWorkspace.shared.frontmostApplication, front != .current {
                 previousApp = front

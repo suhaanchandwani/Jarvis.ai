@@ -148,10 +148,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
                 default: break
                 }
             }
+        case "heard":
+            model.lastHeard = ev["text"] as? String ?? ""
+        case "mic_sample":
+            model.micLevel = ev["level"] as? Double ?? 0
+            model.micDevice = ev["device"] as? String ?? ""
+        case "catch_up":
+            model.recapRows = ev["rows"] as? [[String:String]] ?? []
         case "level":
+            model.micLevel = ev["value"] as? Double ?? 0
             model.setLevel(ev["value"] as? Double ?? 0)
         case "user":
             let text = ev["text"] as? String ?? ""
+            model.recapRows.removeAll()
             withAnimation(Model.spring) {
                 model.userText = text.isEmpty ? "…" : text
                 model.replyText = ""
@@ -512,8 +521,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
         panel.isReleasedWhenClosed = false
         panel.contentView = view
         panel.onEscape = { [weak self] in self?.closeActivityPanel() }
+        model.micLevel = 0
+        bridge.send(["type":"mic_monitor", "enabled":true])
         activityPanel = panel
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 0
+            panel.setFrameOrigin(NSPoint(x: x, y: y + 4))
+        }
         panel.makeKeyAndOrderFront(nil)
+        if panel.alphaValue == 0 {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrameOrigin(NSPoint(x: x, y: y))
+                panel.animator().alphaValue = 1
+            }
+        }
 
         activityClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak window, weak panel] event in
             if event.window !== window && event.window !== panel { self?.closeActivityPanel() }
@@ -529,6 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
         if let monitor = activityOutsideMonitor { NSEvent.removeMonitor(monitor) }
         activityClickMonitor = nil
         activityOutsideMonitor = nil
+        if activityPanel != nil { bridge.send(["type":"mic_monitor", "enabled":false]) }
         activityPanel?.orderOut(nil)
         activityPanel = nil
     }

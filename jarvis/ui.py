@@ -156,6 +156,16 @@ class UI:
             if text:
                 self.commands.put({"type": "ask", "text": text})
             return
+        if t == "page_source":
+            from . import remind
+            remind.overlay_source = msg.get("bundle") or ""
+            return
+        if t == "mic_monitor":
+            self.mic_monitor = bool(msg.get("enabled"))
+            return
+        if t == "open_recap":
+            self.commands.put({"type": t, "contact": msg.get("contact") or ""})
+            return
         if t == "reply_decision":
             from .auto_reply import owner_reply
             owner_reply(msg.get("id"), msg.get("text") or "", msg.get("remember") is True)

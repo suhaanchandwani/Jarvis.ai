@@ -432,6 +432,7 @@ private struct TimerBadge: View {
 }
 
 struct ActivityPopover: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var onOpen: () -> Void
     var onLockdown: () -> Void
@@ -451,9 +452,15 @@ struct ActivityPopover: View {
                     .padding(.vertical, 4)
                     .background(.white.opacity(0.1), in: Capsule())
             }
-            Text(model.micStatus)
+            ProgressView(value: model.micStatus == "Microphone ready" ? model.micLevel : 0)
+                .progressViewStyle(.linear)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.micLevel)
+                .accessibilityLabel("Microphone input level")
+            Text(model.micStatus == "Microphone ready" && !model.micDevice.isEmpty ? model.micDevice : model.micStatus)
                 .font(sf(11, .medium))
                 .foregroundStyle(.secondary)
+            Text(model.lastHeard.isEmpty ? "Waiting for a spoken command" : "Heard “\(model.lastHeard)”")
+                .font(sfr(11)).foregroundStyle(.secondary).lineLimit(1).help(model.lastHeard)
             if let end = model.timerEnds {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let remaining = end.timeIntervalSince(context.date)
@@ -939,6 +946,17 @@ private struct ResultCard: View {
 
                 if model.replyText.isEmpty {
                     WaitStage()
+                } else if !model.recapRows.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(model.recapRows, id: \.self) { row in
+                                Button { model.send?(["type":"open_recap", "contact":row["contact"] ?? ""]) } label: {
+                                    Label(row["line"] ?? "", systemImage: "bubble.left")
+                                        .font(sfr(13)).multilineTextAlignment(.leading)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.frame(maxHeight: 220)
                 } else {
                     Text(model.replyText)
                         .font(sf(15.5, .regular))

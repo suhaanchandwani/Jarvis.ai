@@ -10,6 +10,10 @@ final class Model: ObservableObject {
     static let spring = Animation.spring(response: 0.48, dampingFraction: 0.86)
 
     @Published var state: JState = .idle
+    @Published var micDevice = ""
+    @Published var micLevel = 0.0
+    @Published var lastHeard = ""
+    @Published var recapRows = [[String:String]]()
     @Published var micStatus = "Starting microphone"
     @Published var focusActive = false
     @Published var level: Double = 0
@@ -90,6 +94,7 @@ final class Model: ObservableObject {
     }
 
     func reset() {
+        recapRows.removeAll()
         hasExchange = false
         userText = ""
         replyText = ""

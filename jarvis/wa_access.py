@@ -238,7 +238,7 @@ def _close_chat(tree):
     return False
 
 
-def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False, direct_only=False):
+def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False, direct_only=False, expected_draft=None, edit_only=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
     deadline = start + 15
@@ -500,7 +500,19 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                     incoming_snapshot = transcript
                 elif incoming and transcript != incoming_snapshot:
                     return "message changed"
+                if expected_draft is not None and not written:
+                    if current != expected_draft:
+                        return "draft changed"
+                    if current == body_clean:
+                        written = True
+                    elif _write_field(tree, field, pid, body, post, replace=True):
+                        written = True
+                    else:
+                        return "draft could not be revised"
+                    continue
                 if written and current == body_clean:
+                    if edit_only:
+                        return "draft revised"
                     before_send = outgoing + int(confirmed)
                     if len(buttons) == 1:
                         # Catalyst can expose Send yet ignore AXPress until

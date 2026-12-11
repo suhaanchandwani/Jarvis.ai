@@ -264,3 +264,67 @@ def looks_like_schedule(text: str) -> bool:
     if re.search(r"\bremind me to\b", t):
         return True
     return False
+
+
+overlay_source = ""
+_PAGE = r"""
+function run(argv) {
+    ObjC.import('AppKit')
+    let id = ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier)
+    if (id.startsWith('com.rupesh.jarvis')) id = argv[0]
+    if (!id || id.startsWith('com.rupesh.jarvis')) return ''
+    const app = Application(id)
+    if (!app.running()) return ''
+    let title = '', url = ''
+    if (id === 'com.apple.Safari') {
+        const tab = app.windows[0].currentTab
+        title = tab.name(); url = tab.url()
+    } else if (['com.google.Chrome','com.brave.Browser','com.microsoft.edgemac','company.thebrowser.Browser'].includes(id)) {
+        const tab = app.windows[0].activeTab
+        title = tab.title(); url = tab.url()
+    } else if (id === 'com.apple.Preview') {
+        const doc = app.documents[0]
+        title = doc.name()
+        try { url = doc.path().toString() } catch (_) {}
+    } else {
+        const process = Application('System Events').applicationProcesses.whose({bundleIdentifier:id})()[0]
+        title = process.windows[0].name()
+    }
+    return JSON.stringify([title, url])
+}
+"""
+
+
+def save_page(request):
+    import json
+    from pathlib import Path
+    after_dinner = "after dinner" in request.lower()
+    when = parse_when(request.lower().replace("after dinner", "at 8 pm") if after_dinner else request)
+    tail = re.search(r"(?:finish|read|revisit) this(?: page)?\s+(.+)", request, re.I)
+    if tail and not when and tail[1].casefold() != "later":
+        return "What time should I remind you to revisit this page?"
+    ok, result = osascript(_PAGE, [overlay_source], language="JavaScript", timeout=6)
+    try:
+        title, url = json.loads(result) if ok else ("", "")
+    except (TypeError, ValueError):
+        return "I couldn't identify the open page."
+    if not title:
+        return "I couldn't identify the open page."
+    if url.startswith("/"):
+        url = Path(url).as_uri()
+    if not url.startswith(("https://", "http://", "file://")):
+        url = ""
+    args = ["Revisit " + title[:160], url, when.isoformat() if when else ""]
+    ok, _ = osascript("""
+function run(argv) {
+    const app = Application('Reminders')
+    const props = {name:argv[0], body:argv[1]}
+    if (argv[2]) props.remindMeDate = props.dueDate = new Date(argv[2])
+    app.defaultList.reminders.push(app.Reminder(props))
+    return 'saved'
+}
+""", args, language="JavaScript")
+    if not ok:
+        return "I couldn't save the page to Reminders."
+    timing = when.strftime(" for %-I:%M %p on %-d %b") if when else ""
+    return f"Saved {title[:70]}{timing}" + (" with its link." if url else ".")

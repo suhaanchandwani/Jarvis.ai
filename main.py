@@ -225,6 +225,8 @@ class Jarvis:
             if self.abort.is_set():
                 break
             print(f"You: {text}")
+            if text:
+                self.ui.emit(type="heard", text=text)
             if not text:
                 if followup:
                     break
@@ -389,7 +391,11 @@ class Jarvis:
                     continue
                 cmd = self.ui.next_command(timeout=0 if have_mic else 0.25)
                 if cmd is not None:
-                    if cmd["type"] == "ask":
+                    if cmd["type"] == "open_recap":
+                        from jarvis.auto_reply import open_recap
+                        self.ui.emit(type="catch_up", rows=[])
+                        self.ui.emit(type="reply", text=open_recap(cmd["contact"]), final=True)
+                    elif cmd["type"] == "ask":
                         self.on_typed(cmd["text"])
                     elif cmd["type"] == "screen":
                         self.on_screen(cmd.get("text") or "", cmd.get("error") or "")
@@ -406,6 +412,9 @@ class Jarvis:
                 chunk = self.mic.read_chunk(0.25)
                 if chunk is None:
                     continue
+                if getattr(self.ui, "mic_monitor", False):
+                    rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+                    self.ui.emit(type="mic_sample", device=self.mic.device_name, level=audio._level(rms))
                 self.wake_preroll.append(chunk)
                 if self.wake.detect(chunk):
                     self.on_wake()

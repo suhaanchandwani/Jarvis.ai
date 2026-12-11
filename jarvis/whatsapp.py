@@ -278,7 +278,7 @@ def _send_to(contact: str, body: str, person: dict = None, *, leave=False, searc
         return str(exc)
 
 
-def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False, require_group=False, direct_only=False):
+def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False, require_group=False, direct_only=False, expected_draft=None, edit_only=False):
     import json
     from .key_helper import _post
     from .wa_access import send
@@ -293,7 +293,9 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
 
     def request(content):
         options = [started, incoming, leave, linked_number]
-        if direct_only:
+        if expected_draft is not None:
+            options.extend((False, False, direct_only, expected_draft, edit_only))
+        elif direct_only:
             options.extend((False, False, True))
         elif require_group:
             options.extend((for_call, True))
@@ -319,6 +321,8 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
         return "WhatsApp opened, but its chat window wasn't ready. The message wasn't sent."
     if not body:
         return f"I couldn't prepare the WhatsApp chat for {name}."
+    if status == "draft revised" and edit_only:
+        return status
     if status == "sent":
         global LAST_CONTACT
         LAST_CONTACT = name

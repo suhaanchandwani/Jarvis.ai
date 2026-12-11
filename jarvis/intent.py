@@ -712,6 +712,20 @@ def parse(text: str):
     t = _clean(text)
     if not t:
         return None
+    if re.fullmatch(r"catch me up(?: on (?:my |the )?(?:whatsapp )?chats)?", t, re.I):
+        return "_catch_up", {}
+    if re.fullmatch(r"actually[, ]+(?:queue it(?: (?:after this|next))?|play it next)", t, re.I):
+        query, timestamp = _last_track
+        if query and time.monotonic() - timestamp <= 120:
+            return "control_music", {"action": "play_next", "query": query}
+        return "_say", {"text": "Which song should I play next?"}
+    change = re.fullmatch(r"actually[, ]+say (.+)", direct, re.I)
+    if change:
+        if not _last_send["contact"] or time.monotonic() - _last_send.get("at", 0) > 120:
+            return "_say", {"text": "Who should I send that to?"}
+        return "_revise_message", {"body": change[1]}
+    if re.fullmatch(r"remember this(?: page)?(?: for later)?|remind me to (?:finish|read|revisit) this(?: page)?(?: .+)?", t, re.I):
+        return "_page_reminder", {"request": t}
     follow_recipient = re.fullmatch(r"tell\s+(him|her|them)\s+(?:(to|that|saying)\s+)?(.+)", t, re.I)
     if follow_recipient:
         contact = _recent_contact()
@@ -726,6 +740,10 @@ def parse(text: str):
     ):
         if not _last_send["body"]:
             return "_say", {"text": "Send what?"}
+        if _last_send.get("edited"):
+            if time.monotonic() - _last_send["at"] > 120:
+                return "_say", {"text": "That draft has expired. Please name the contact again."}
+            return "_send_revision", {}
         if _last_send["ok"]:
             return "_say", {"text": f"That already went to {_last_send['contact']}."}
         return "check_whatsapp", {
@@ -1071,6 +1089,7 @@ def parse(text: str):
 
 
 _last_send = {"contact": "", "body": "", "ok": False}
+_last_track = ("", 0.0)
 _recent_recipient = ("", 0.0)
 
 
@@ -1080,6 +1099,9 @@ def _recent_contact():
 
 
 def remember_send(contact: str, body: str):
+    _last_send["followup"] = False
+    _last_send["edited"] = False
+    _last_send["at"] = time.monotonic()
     _last_send["contact"] = (contact or "").strip()
     _last_send["body"] = (body or "").strip()
     _last_send["ok"] = False
@@ -1095,7 +1117,7 @@ def messaging_lock(text: str) -> bool:
 
 
 def handle(text: str):
-    global _recent_recipient
+    global _recent_recipient, _last_track
     cleaned = _clean(text)
     spec = parse(text)
     if spec is None:
@@ -1107,6 +1129,36 @@ def handle(text: str):
                 return line
         return None
     name, args = spec
+    if name == "_catch_up":
+        from .auto_reply import catch_up
+        return catch_up()
+    if name == "_page_reminder":
+        from .remind import save_page
+        return save_page(**args)
+    if name == "_revise_message":
+        contact = _last_send["contact"]
+        verified = _last_send["ok"]
+        if not verified and not _last_send.get("followup"):
+            from .whatsapp import _named_chat
+            status = _named_chat(contact, args["body"], expected_draft=_last_send["body"], edit_only=True)
+            if status != "draft revised":
+                return "I couldn't verify the pending draft. Please check the chat."
+        followup = verified or _last_send.get("followup", False)
+        remember_send(contact, args["body"])
+        _last_send.update(edited=True, followup=followup)
+        prefix = "The original was sent. Send this follow-up" if verified else "Revised draft"
+        return f"{prefix} to {contact}: {args['body']}. Say ‘send it’ to send."
+    if name == "_send_revision":
+        from .whatsapp import _named_chat
+        body, contact = _last_send["body"], _last_send["contact"]
+        result = _named_chat(contact, body, expected_draft=None if _last_send["followup"] else body)
+        note_send_result(result)
+        _last_send["edited"] = False
+        if _last_send["ok"]:
+            _recent_recipient = (contact, time.monotonic())
+        else:
+            _last_send["body"] = ""
+        return flavor(result)
     if name == "_alert_replay":
         from .calling import replay_reply
         return replay_reply()
@@ -1144,10 +1196,14 @@ def handle(text: str):
         if args.get("body") and not args.get("style_question"):
             remember_send(args.get("contact", ""), args["body"])
     result = call_tool(name, args)
+    if name == "control_music" and args.get("action") in {"play_search", "play_next", "add_to_queue"}:
+        _last_track = (args.get("query", ""), time.monotonic())
     if sending:
         note_send_result(result)
         contact = args.get("contact", "")
         sent = re.fullmatch(r"WhatsApp message sent to (.+)\.", result)
         if sent and not re.search(r"[,;]|\band\b|&", sent[1] + " " + contact, re.I):
             _recent_recipient = (sent[1], time.monotonic())
+            remember_send(sent[1], args.get("body", ""))
+            note_send_result(result)
     return flavor(result)

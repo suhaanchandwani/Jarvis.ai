@@ -59,6 +59,7 @@ class Mic:
         self._pre = collections.deque(maxlen=24)  # ~1.9s before the command
         self.stream = None
         self._paused = False
+        self.device_name = ""
         self.missing = False
         self._last_frame = 0.0
 
@@ -112,6 +113,7 @@ class Mic:
                 if stream is not None:
                     stream.close()
                 continue
+            self.device_name = sd.query_devices(device)["name"]
             self.stream = stream
             return
         raise last

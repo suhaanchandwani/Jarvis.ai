@@ -20,6 +20,32 @@ _facts = Path.home() / "Library/Application Support/Jarvis/whatsapp-answers.sqli
 
 
 _notify = None
+# One recent outcome per conversation, held only in this running session.
+_recap = {}
+
+def _record(contact, message, outcome):
+    _recap.pop(contact, None)
+    _recap[contact] = (" ".join(message.split())[:140], outcome)
+    if len(_recap) > 32:
+        del _recap[next(iter(_recap))]
+
+def catch_up():
+    names = list(reversed(_recap))[:5]
+    lines = [f'{name} said “{_recap[name][0]}”. {_recap[name][1]}' for name in names]
+    if _notify:
+        _notify(type="catch_up", rows=[{"contact": n, "line": line} for n, line in zip(names, lines)])
+    return " ".join(lines) or "No delegated chat updates this session."
+
+def open_recap(contact):
+    if contact not in _recap:
+        return "That chat is no longer in the recap."
+    status = whatsapp._named_chat(contact, "")
+    if status == "ready":
+        from .mac import run
+        if run(["open", "-a", "WhatsApp"]).returncode == 0:
+            return f"Opened {contact}."
+    return "I couldn't open that exact chat."
+
 
 def deal_with_chats():
     from .wa_access import _without_chat_suffix
@@ -223,6 +249,7 @@ def poll():
                 continue
             if action != "reply":
                 if action == "ask":
+                    _record(contact, message, "I left that for you.")
                     future = Future()
                     session["pending"] = (preview, future)
                     session["asked_at"] = now
@@ -237,8 +264,10 @@ def poll():
             session["seen"].add(token)  # A send attempt must never be retried.
             result = whatsapp._named_chat(contact, reply, started=start, incoming=preview, leave=True, **({"direct_only": True} if session.get("direct_only") else {}))
             if result != f"WhatsApp message sent to {contact}.":
+                _record(contact, message, "I couldn’t verify my reply.")
                 _chats.pop(contact, None)
                 continue
+            _record(contact, message, f"I replied, ‘{reply[:100]}’.")
             if approved:
                 if remember:
                     _answer(contact, message, approved)
