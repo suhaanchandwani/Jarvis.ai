@@ -368,7 +368,7 @@ def _resolve(name: str):
     saved = _load_saved()
     related = {}
     try:
-        related = {} if saved.get(q.lower()) else _related_aliases()
+        related = _related_aliases() if q.lower() in FAMILY_ALIASES and not saved.get(q.lower()) else {}
     except Exception:
         related = {}
 

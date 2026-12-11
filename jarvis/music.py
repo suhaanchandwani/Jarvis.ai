@@ -1436,8 +1436,21 @@ def control_music(action: str, query: str = "", foreground: bool = False) -> str
     """Control Apple Music: play, pause, next, previous, now_playing, or play a search query."""
     action = (action or "").strip().lower().replace(" ", "_")
     query = (query or "").strip()
-    if action in _PLAY_ACTIONS and not _open_music():
-        return "I couldn't open the Apple Music window."
+    if action not in _PLAY_ACTIONS:
+        return _control_music(action, query, foreground)
+    window_status = osascript(_MUSIC_WINDOW, timeout=3)
+    needs_browser = action != "resume" and not (action == "play" and not query)
+    try:
+        if needs_browser and window_status != (True, "true") and not _open_music():
+            return "I couldn't open the Apple Music window."
+        return _control_music(action, query, foreground)
+    finally:
+        if window_status == (True, "false"):
+            # Close the browser Jarvis opened. The Music process keeps playing.
+            osascript('if application "Music" is running then tell application "Music" to close every browser window', timeout=3)
+
+
+def _control_music(action, query, foreground):
     if action in {"remove_library", "unfavourite", "favourite", "dislike", "undo_dislike"}:
         return _change_library_track(action, query)
     if action in _PLAYBACK_SETTINGS or action in {"seek", "seek_relative", "volume"}:

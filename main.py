@@ -325,7 +325,7 @@ class Jarvis:
         next_mic_attempt = 0.0
         mic_starting = threading.Lock()
 
-        def start_microphone(allow_prompt=False, ptt=False):
+        def start_microphone(allow_prompt=False, ptt=False, startup=False):
             nonlocal next_mic_attempt
             next_mic_attempt = time.monotonic() + 5
             if self.mic.active or not mic_starting.acquire(blocking=False):
@@ -342,17 +342,21 @@ class Jarvis:
                         self.ui.commands.put({"type": "ptt"})
                 except Exception as exc:
                     print(f"Microphone unavailable ({exc}). Typed commands still work.")
-                    self.ui.set_mic_status("Microphone unavailable")
-                    if allow_prompt:
+                    authorized = audio.microphone_authorization() == 3
+                    self.ui.set_mic_status("Microphone unavailable" if authorized else "Microphone permission needed")
+                    if ptt or (allow_prompt and not startup):
                         self.ui.emit(type="show", focus=True)
-                        self.ui.emit(type="reply", text=f"Microphone unavailable ({exc}). Check Microphone in System Settings.", final=True)
+                        detail = (f"Microphone unavailable ({exc}). Check the input in System Settings → Sound."
+                                  if authorized else "Allow Jarvis in System Settings → Privacy & Security → Microphone.")
+                        self.ui.emit(type="reply", text=detail, final=True)
                 finally:
                     mic_starting.release()
 
             threading.Thread(target=open_device, daemon=True).start()
 
-        if audio.microphone_authorization() == 3:
-            start_microphone()
+        mic_permission = audio.microphone_authorization()
+        if mic_permission in (0, 3):
+            start_microphone(allow_prompt=mic_permission == 0, startup=True)
         else:
             self.ui.set_mic_status("Microphone permission needed")
         self.speaker.announce("Jarvis initialised.")

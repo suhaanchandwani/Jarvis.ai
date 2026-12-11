@@ -334,6 +334,19 @@ class WhatsAppReopenTests(unittest.TestCase):
         post.assert_not_called()
         press.assert_not_called()
 
+    def test_followup_in_existing_chat_skips_contacts(self):
+        with patch("jarvis.routines.focus_active", return_value=False), \
+             patch("jarvis.messages._load_saved", return_value={}), \
+             patch("jarvis.auto_reply.excluded", return_value=False), \
+             patch("jarvis.auto_reply.watch") as watch, \
+             patch.object(whatsapp, "_resolve") as contacts, \
+             patch.object(whatsapp, "_named_chat", return_value="WhatsApp message sent to Example.") as send:
+            self.assertEqual(whatsapp.check_whatsapp("send", "Example", "hello", follow_up=True),
+                             "WhatsApp message sent to Example.")
+        contacts.assert_not_called()
+        send.assert_called_once_with("Example", "hello", leave=True)
+        watch.assert_called_once_with("Example", "hello")
+
     def test_named_send_uses_one_request(self):
         with patch.object(whatsapp, "_launch_app"), \
              patch.object(whatsapp.keys, "ensure_poster", return_value="python"), \

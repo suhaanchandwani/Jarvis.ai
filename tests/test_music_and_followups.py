@@ -328,13 +328,14 @@ class MusicVerificationTests(unittest.TestCase):
                                       "from your favourite songs")
 
     def test_play_waits_for_music_window_after_opening(self):
-        with patch.object(music, "osascript", side_effect=[(True, "false"), (True, "true")]), \
+        with patch.object(music, "osascript", side_effect=[(True, "false"), (True, "false"), (True, "true"), (True, "")]) as script, \
              patch.object(music, "mac_run") as open_app, \
              patch.object(music, "_play_search", return_value="Playing Example") as play:
             open_app.return_value.returncode = 0
             self.assertEqual(music.control_music("play_song", "Example"), "Playing Example")
         open_app.assert_called_once_with(["open", "-g", "-a", "Music"], timeout=8)
         play.assert_called_once_with("Example", "song")
+        self.assertIn("close every browser window", script.call_args.args[0])
 
     def test_same_title_by_wrong_artist_is_rejected(self):
         self.assertEqual(music._track_score("Nightcrawler", "Duke Dumont", "Nightcrawler", "Travis Scott"), -1)

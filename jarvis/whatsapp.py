@@ -830,6 +830,11 @@ def check_whatsapp(action: str = "read", contact: str = "", body: str = "", imag
             exact_chat = contact.casefold() in _EXACT_CHATS
             name = alias if not exact_chat and not any(c.isdigit() for c in alias) else contact
             if not auto_reply.excluded(name):
+                result = _named_chat(name, body, leave=True)
+                if result not in {"missing", "ambiguous chat"}:
+                    if result == f"WhatsApp message sent to {name}.":
+                        auto_reply.watch(name, body)
+                    return result
                 people, _ = ([], None) if exact_chat else _resolve(name)
                 # Spoken names often omit a trailing emoji in the saved display name.
                 def spoken(label):
@@ -839,9 +844,9 @@ def check_whatsapp(action: str = "read", contact: str = "", body: str = "", imag
                 matches = exact or [p for p in people if spoken(p["name"]) == spoken(name)]
                 if len(matches) > 1:
                     return f"Several contacts match {name}. Which one did you mean?"
-                if matches:
+                if matches and matches[0]["name"].casefold() != name.casefold():
                     name = matches[0]["name"]
-                result = _named_chat(name, body, leave=True)
+                    result = _named_chat(name, body, leave=True)
                 if matches and (result == "missing" or
                                 (result == "ambiguous chat" and len(matches[0].get("phones") or []) == 1)):
                     result = _send_to(name, body, matches[0], leave=True, search_first=False)
