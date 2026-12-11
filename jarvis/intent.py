@@ -643,6 +643,10 @@ def _parse_desk(low: str):
 def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
     direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
+    from .apps import navigation
+    destination = navigation(direct)
+    if destination:
+        return destination
     if re.fullmatch(
         r"(?:play|replay|play back) (?:me )?(?:the |my )?(?:last |latest )?(?:whatsapp )?alert (?:reply|response|recording)",
         direct, re.I,
@@ -1129,6 +1133,9 @@ def handle(text: str):
                 return line
         return None
     name, args = spec
+    if name == "_finder":
+        from .apps import finder
+        return finder(**args)
     if name == "_catch_up":
         from .auto_reply import catch_up
         return catch_up()

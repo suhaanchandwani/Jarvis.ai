@@ -1,5 +1,7 @@
 """Open Mac apps, and search inside them when asked."""
 import re
+import time
+from pathlib import Path
 from urllib.parse import quote_plus
 
 from .mac import osascript, run as mac_run
@@ -119,8 +121,112 @@ def _search_field(name: str, query: str) -> bool:
     return ok
 
 
+
+# Only established destinations have an in-site search template.
+_SITES = {
+    "youtube": ("YouTube", "https://www.youtube.com/", "https://www.youtube.com/results?search_query="),
+    "wikipedia": ("Wikipedia", "https://en.wikipedia.org/", "https://en.wikipedia.org/w/index.php?search="),
+    "github": ("GitHub", "https://github.com/", "https://github.com/search?q="),
+    "google": ("Google", "https://www.google.com/", "https://www.google.com/search?q="),
+    "gmail": ("Gmail", "https://mail.google.com/", None),
+}
+_FOLDERS = {s.casefold(): s for s in ("Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music", "Applications")}
+_recent_site = ("", 0.0)
+_finder_choices = ("", (), 0.0)
+
+
+def _site_key(target):
+    return {"you tube": "youtube", "git hub": "github", "g mail": "gmail"}.get(target.casefold(), target.casefold())
+
+
+def _web_address(target):
+    if re.fullmatch(r"(?:https?://)?(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}(?:[/?#][^\s]*)?", target, re.I):
+        return target if "://" in target else "https://" + target
+    return ""
+
+
+def navigation(text):
+    """Route explicit destinations before command normalization alters URLs or queries."""
+    folder_name, choices, shown = _finder_choices
+    if choices and time.monotonic() - shown < 120:
+        ordinal = re.fullmatch(r"(?:the |open the |show me the )?(first|second|third)(?: one)?", text, re.I)
+        if ordinal:
+            index = ("first", "second", "third").index(ordinal[1].lower())
+            if index < len(choices):
+                return "_finder", {"folder": folder_name, "filename": choices[index]}
+        for candidate in choices:
+            if text.casefold() == candidate.casefold():
+                return "_finder", {"folder": folder_name, "filename": candidate}
+    folder = re.fullmatch(r"(?:open|show(?: me)?|take me to|bring up) (?:my |the )?(downloads|desktop|documents|pictures|movies|music|applications)( folder)?(?: in finder)?", text, re.I)
+    if folder and (folder[1].lower() != "music" or folder[2] or text.lower().endswith("in finder")):
+        return "_finder", {"folder": folder[1].lower()}
+    file = re.fullmatch(r"(?:find|show(?: me)?|reveal) (.+?) in (?:my |the )?(downloads|desktop|documents|pictures|movies|music)(?: folder)?", text, re.I)
+    if file:
+        return "_finder", {"folder": file[2].lower(), "filename": file[1]}
+
+    follow = re.fullmatch(r"(?:(?:and |now |then )+)?(?:search(?: for)?|look up) (.+?)(?: on (?:there|it)| there)?", text, re.I)
+    if follow and _recent_site[0] and time.monotonic() - _recent_site[1] < 120:
+        if not re.search(r"\b(?:on|in|using|with)\s+\S+", follow[1], re.I):
+            return "open_app", {"app": _recent_site[0], "query": follow[1]}
+
+    search = re.fullmatch(r"(?:search|look up|find) (.+?) on (.+)", text, re.I)
+    if search and _site_key(search[2]) in _SITES:
+        return "open_app", {"app": search[2], "query": search[1]}
+    search = re.fullmatch(r"search (.+?) for (.+)", text, re.I)
+    if search and _site_key(search[1]) in _SITES:
+        return "open_app", {"app": search[1], "query": search[2]}
+    opened = re.fullmatch(r"(?:open(?: up)?|go to|take me to|bring up|pull up|launch|visit) (.+?)(?:[, ]+(?:(?:and|then) )+(?:search(?: for)?|look up) (.+))?", text, re.I)
+    if opened:
+        target = opened[1]
+        if _site_key(target) in _SITES or _web_address(target):
+            return "open_app", {"app": target, "query": opened[2] or ""}
+        if target.casefold() in _ALIASES:
+            return "open_app", {"app": target.lower(), "query": opened[2] or ""}
+    return None
+
+
+def finder(folder, filename=""):
+    global _finder_choices
+    _finder_choices = ("", (), 0.0)
+    root = Path("/Applications") if folder == "applications" else Path.home() / _FOLDERS[folder]
+    if not filename:
+        return (f"Opened {root.name}." if mac_run(["open", str(root)]).returncode == 0
+                else f"I couldn't open {root.name}.")
+    try:
+        matches = [p for p in root.iterdir() if not p.name.startswith(".") and filename.casefold() in p.name.casefold()]
+    except OSError:
+        return f"I couldn't read {root.name}."
+    exact = [p for p in matches if filename.casefold() == p.name.casefold()]
+    exact = exact or [p for p in matches if filename.casefold() == p.stem.casefold()]
+    matches = exact or matches
+    if len(matches) != 1:
+        if not matches:
+            return f"I couldn't find that in {root.name}."
+        choices = tuple(sorted((p.name for p in matches), key=str.casefold)[:3])
+        _finder_choices = (folder, choices, time.monotonic())
+        return f"I found {len(matches)} matches in {root.name}. " + ", ".join(choices) + ". Which one?"
+    path = matches[0]
+    return (f"Selected {path.name} in Finder." if mac_run(["open", "-R", str(path)]).returncode == 0
+            else "Finder couldn't reveal that file.")
+
+
 def open_app(app: str, query: str = "") -> str:
     """Open a Mac app. A query searches in that app instead of being answered here."""
+    global _recent_site
+    _recent_site = ("", 0.0)
+    target = app.strip()
+    key = _site_key(target)
+    address = _web_address(target)
+    if key in _SITES or address:
+        label, home, search = _SITES.get(key, (target, address, None))
+        if query and not search:
+            return f"I can open {label}, but I don't have a search shortcut for it."
+        url = search + quote_plus(query) if query else home
+        if mac_run(["open", url]).returncode:
+            return f"I couldn't open {label}."
+        if search:
+            _recent_site = (key, time.monotonic())
+        return f"Searching {label} for {query}." if query else f"Opening {label}."
     name = _resolve(app)
     if name and name.casefold().removesuffix(".app") == "whatsapp":
         from .routines import focus_active

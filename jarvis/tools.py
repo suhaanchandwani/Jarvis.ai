@@ -65,7 +65,7 @@ def get_info(kind: str, location: str = "") -> str:
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
         "name": "open_app",
-        "description": "Open a Mac app by name. If they also said search, look up, or google, "
+        "description": "Open a Mac app, website address, or named site such as YouTube. If they also said search, look up, or google, "
                        "pass that text as query so the search runs inside the app. "
                        "Safari and other browsers open a Google search. Do not answer the "
                        "search yourself and do not use search_web for it.",
