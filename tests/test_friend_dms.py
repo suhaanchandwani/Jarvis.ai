@@ -33,7 +33,8 @@ class FriendDMTests(unittest.TestCase):
                 if element == "chat" and attribute == "AXDescription":
                     return "Messages in group chat Example"
                 return super().text(element, attribute)
-        with patch.object(wa_access, "Tree", return_value=Group(True)), \
+        with patch.object(wa_access, "screen_locked", return_value=False), \
+             patch.object(wa_access, "Tree", return_value=Group(True)), \
              patch.object(wa_access.subprocess, "check_output", return_value=b"42"), \
              patch.object(wa_access, "_write_field") as write:
             self.assertEqual(wa_access.send("Example", "hi", None, direct_only=True), "direct chat not verified")
