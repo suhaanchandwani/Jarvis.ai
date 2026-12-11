@@ -3,15 +3,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DIST="$ROOT/dist"
-STAGE="$DIST/dmg-stage"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+STAGE="$scratch/dmg-stage"
 APP="$STAGE/Jarvis.app"
 RES="$APP/Contents/Resources/App"
-OVERLAY="$ROOT/ui/build/Jarvis.app/Contents/MacOS/Jarvis"
-
-if [ ! -x "$OVERLAY" ]; then
-  echo "==> Building overlay"
-  bash "$ROOT/ui/build.sh"
-fi
 if [ ! -x "$ROOT/venv/bin/python" ]; then
   echo "Missing venv. Run: python3 -m venv venv && ./venv/bin/pip install -r requirements.txt" >&2
   exit 1
@@ -20,7 +16,6 @@ fi
 VERSION=$(cat "$ROOT/VERSION")
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 echo "==> Staging app"
-rm -rf "$STAGE"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$RES" "$DIST"
 
 # Payload: runnable project tree, no secrets / build junk / uv cache.
@@ -39,7 +34,7 @@ rsync -a \
   "$ROOT/" "$RES/"
 
 mkdir -p "$RES/ui/build"
-rsync -a "$ROOT/ui/build/Jarvis.app" "$RES/ui/build/"
+bash "$ROOT/ui/build.sh" "$RES/ui/build/Jarvis.app"
 
 # Keep interpreters as links. Copying them as files breaks @executable_path/../Python3.
 ln -sfn cpython-3.12.16-macos-aarch64-none \
@@ -120,13 +115,9 @@ echo "==> Signing (ad-hoc, outer app only)"
 codesign --force --sign - "$APP/Contents/MacOS/Jarvis" >/dev/null 2>&1 || true
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 
-rm -rf "$DIST/Jarvis.app"
-ditto "$APP" "$DIST/Jarvis.app"
 DMG="$DIST/Jarvis-$VERSION.dmg"
 echo "==> Writing $DMG"
 if [[ -e "$DMG" ]]; then echo "Version $VERSION already packaged. Bump VERSION first." >&2; exit 1; fi
 hdiutil create -volname "Jarvis" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
-file "$DIST/Jarvis.app/Contents/MacOS/Jarvis"
-ls -lh "$DMG" "$DIST/Jarvis.app/Contents/MacOS/Jarvis"
+ls -lh "$DMG"
 echo "done"

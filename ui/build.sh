@@ -2,7 +2,7 @@
 # Builds the overlay into ui/build/Jarvis.app with the system Swift toolchain (no Xcode project).
 set -euo pipefail
 cd "$(dirname "$0")"
-APP="build/Jarvis.app"
+APP="${1:-build/Jarvis.app}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -parse-as-library \
   -target arm64-apple-macos14.0 \

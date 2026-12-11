@@ -11,3 +11,7 @@ Use the candidate build on the Mac to verify integrations affected by the change
 - When affected, verify screen permissions, Work Focus and external services on a configured Mac. Use non-destructive test paths for account, lock and power controls.
 
 Record what passed, what was mocked and what remains unverified in the local release spreadsheet. Resolve confirmed regressions before publishing. GitHub's automated checks do not have access to the Mac's logged-in apps, permissions or models.
+
+## Local installation
+
+Apply local releases to the existing `/Applications/Jarvis.app`. Keep its embedded overlay inside that bundle. Stage builds in temporary directories and clean them up on exit. Keep release history in Git and the release spreadsheet. Do not archive unpacked app bundles in `dist/` or `dist/releases/`. After updating, verify the installed signature and version, relaunch the Applications copy, and check for duplicate standalone bundles.
