@@ -278,7 +278,7 @@ def _send_to(contact: str, body: str, person: dict = None, *, leave=False, searc
         return str(exc)
 
 
-def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False, require_group=False):
+def _named_chat(name, body, started=None, incoming=None, leave=False, linked_number=None, *, for_call=False, require_group=False, direct_only=False):
     import json
     from .key_helper import _post
     from .wa_access import send
@@ -293,7 +293,9 @@ def _named_chat(name, body, started=None, incoming=None, leave=False, linked_num
 
     def request(content):
         options = [started, incoming, leave, linked_number]
-        if require_group:
+        if direct_only:
+            options.extend((False, False, True))
+        elif require_group:
             options.extend((for_call, True))
         elif for_call:
             options.append(True)

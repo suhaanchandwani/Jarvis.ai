@@ -9,6 +9,23 @@ from typing import Dict, List, Optional
 from .config import LOCAL
 from .mac import osascript, run as mac_run
 
+def contacts_automation_status():
+    """Check the Apple Events grant without requesting permission or reading contacts."""
+    import ctypes as ct
+    ae = ct.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+    class Descriptor(ct.Structure):
+        _fields_ = [("kind", ct.c_uint32), ("handle", ct.c_void_p)]
+    target = Descriptor()
+    bundle = b"com.apple.AddressBook"
+    status = ae.AECreateDesc(int.from_bytes(b"bund", "big"), bundle, len(bundle), ct.byref(target))
+    if status == 0:
+        try:
+            status = ae.AEDeterminePermissionToAutomateTarget(ct.byref(target), int.from_bytes(b"core", "big"), int.from_bytes(b"getd", "big"), False)
+        finally:
+            ae.AEDisposeDesc(ct.byref(target))
+    return {0: "allowed", -1744: "approval-needed", -1743: "denied", -600: "app-closed"}.get(status, str(status))
+
+
 CONTACTS_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "contacts.json")
 FAMILY_ALIASES = {
     "mum": ("mum", "mom", "mother", "mama", "mommy"),

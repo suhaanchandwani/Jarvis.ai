@@ -109,6 +109,8 @@ class _AnyEvent:
 class Jarvis:
     def __init__(self):
         self.ui = ui_mod.make(stop)
+        from jarvis import auto_reply
+        auto_reply._notify = self.ui.emit if self.ui.enabled else None
         self.speaker = Speaker()
         self.ui.on_quit = lambda: self.speaker.announce("Jarvis terminated.")
         self.ui.cancel_hooks.append(self.speaker.interrupt)
@@ -336,7 +338,7 @@ class Jarvis:
             def open_device():
                 try:
                     self.mic.start(allow_prompt=allow_prompt)
-                    print("Microphone stream started.")
+                    print("Microphone stream started.", flush=True)
                     self.ui.set_mic_status("Microphone ready")
                     if ptt and self.ui.ptt_down.is_set():
                         self.ui.commands.put({"type": "ptt"})
@@ -354,6 +356,9 @@ class Jarvis:
 
             threading.Thread(target=open_device, daemon=True).start()
 
+        if os.path.isfile(os.path.expanduser("~/Library/Application Support/Jarvis/check-contacts-permission")):
+            from jarvis.messages import contacts_automation_status
+            print("Contacts automation:", contacts_automation_status(), flush=True)
         mic_permission = audio.microphone_authorization()
         if mic_permission in (0, 3):
             start_microphone(allow_prompt=mic_permission == 0, startup=True)

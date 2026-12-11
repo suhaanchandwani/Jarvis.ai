@@ -11,13 +11,46 @@ from pathlib import Path
 import requests
 
 from . import chat_style, config, keys, whatsapp
-from .mac import osascript
+from uuid import uuid4
 from .wa_access import clean, owner_returned
 
 _chats = {}
 _next_poll = 0.0
 _facts = Path.home() / "Library/Application Support/Jarvis/whatsapp-answers.sqlite3"
 
+
+_notify = None
+
+def deal_with_chats():
+    from .wa_access import _without_chat_suffix
+    allowed = {_without_chat_suffix(name) for name in config.LOCAL.get("delegation_friends", [])}
+    if not allowed:
+        return "Your WhatsApp friends list is empty."
+    try:
+        whatsapp._launch_app()
+        rows = _unread(None)
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        return "I couldn't read the unread chats in WhatsApp."
+    counts = {}
+    for name in rows:
+        key = _without_chat_suffix(name)
+        counts[key] = counts.get(key, 0) + 1
+    names = [name for name in rows if _without_chat_suffix(name) in allowed
+             and counts[_without_chat_suffix(name)] == 1 and not excluded(name)]
+    for name in names:
+        if name not in _chats:
+            watch(name, "")
+        _chats[name]["direct_only"] = True
+    return ("I'll handle the unread DMs from " + ", ".join(names) + "."
+            if names else "No unread DMs from your selected friends.")
+
+def owner_reply(request_id, body, remember=False):
+    for session in list(_chats.values()):
+        pending = session.get("pending")
+        if pending and session.get("request_id") == request_id and not pending[1].done():
+            body = body.strip()
+            pending[1].set_result((time.monotonic(), body, remember) if body else None)
+            return
 
 def excluded(contact):
     return any(re.search(r"\b" + re.escape(name) + r"\b", contact, re.I)
@@ -32,6 +65,9 @@ def watch(contact, opening):
 def set_enabled(enabled):
     if enabled:
         return "Name the person and the question, for example, ask Mum when she's coming back."
+    for session in list(_chats.values()):
+        if _notify and session.get("request_id"):
+            _notify(type="dismiss_question", id=session["request_id"])
     _chats.clear()
     return "WhatsApp auto-reply is off."
 
@@ -42,13 +78,12 @@ def _unread(contact):
         from .wa_access import incoming_previews
         rows = incoming_previews(unread=True, target=contact)
     elif poster == "helper":
-        rows = json.loads(keys.ask("wa-target " + json.dumps(contact), timeout=8))
+        rows = json.loads(keys.ask("wa-target " + json.dumps(contact) if contact else "wa-unread", timeout=8))
     else:
         raise RuntimeError("WhatsApp is unavailable")
     if not isinstance(rows, dict):
         raise ValueError("Unable to inspect unread state")
-    return rows.get(contact)
-
+    return rows.get(contact) if contact else rows
 
 def _answer(contact, question, answer=None):
     _facts.parent.mkdir(parents=True, exist_ok=True)
@@ -59,27 +94,6 @@ def _answer(contact, question, answer=None):
             db.execute("INSERT OR REPLACE INTO answers VALUES (?, ?, ?)", (contact, key, answer))
         row = db.execute("SELECT answer FROM answers WHERE contact=? AND question=?", (contact, key)).fetchone()
         return row[0] if row else None
-
-
-def _ask_owner(contact, message, result):
-    try:
-        ok, answer = osascript("""
-function run(argv) {
-    const app = Application.currentApplication();
-    app.includeStandardAdditions = true;
-    app.activate();
-    const answer = app.displayDialog(argv[0], {defaultAnswer: "", buttons: ["Take over", "Send once", "Remember & send"], defaultButton: "Send once", cancelButton: "Take over", withTitle: "Jarvis · WhatsApp", givingUpAfter: 600});
-    return answer.gaveUp ? "" : answer.buttonReturned + String.fromCharCode(10) + answer.textReturned;
-}
-""", [f"{contact} asked “{message}”\n\nType your reply. Sending lets Jarvis continue this chat."], timeout=605, language="JavaScript")
-        mode, _, body = answer.partition("\n")
-        body = body.strip()
-        if ok and body and mode in {"Send once", "Remember & send"}:
-            result.set_result((time.monotonic(), body, mode == "Remember & send"))
-            return
-    finally:
-        if not result.done():
-            result.set_result(None)
 
 
 def _personal_question(message):
@@ -159,6 +173,10 @@ def poll():
             if "pending" in session:
                 expected, future = session["pending"]
                 if not future.done():
+                    if owner_returned(start) or focus_active() or now - session["asked_at"] > 600:
+                        if _notify:
+                            _notify(type="dismiss_question", id=session["request_id"])
+                        _chats.pop(contact, None)
                     continue
                 del session["pending"]
                 decision = future.result()
@@ -207,12 +225,17 @@ def poll():
                 if action == "ask":
                     future = Future()
                     session["pending"] = (preview, future)
-                    threading.Thread(target=_ask_owner, args=(contact, message, future), daemon=True).start()
+                    session["asked_at"] = now
+                    session["request_id"] = uuid4().hex
+                    if _notify:
+                        _notify(type="reply_question", id=session["request_id"], contact=contact, message=message)
+                    else:
+                        future.set_result(None)
                 else:
                     _chats.pop(contact, None)
                 continue
             session["seen"].add(token)  # A send attempt must never be retried.
-            result = whatsapp._named_chat(contact, reply, started=start, incoming=preview, leave=True)
+            result = whatsapp._named_chat(contact, reply, started=start, incoming=preview, leave=True, **({"direct_only": True} if session.get("direct_only") else {}))
             if result != f"WhatsApp message sent to {contact}.":
                 _chats.pop(contact, None)
                 continue

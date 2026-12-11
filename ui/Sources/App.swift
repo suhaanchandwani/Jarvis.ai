@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
     private var bridge: Bridge!
     private var hotkey: HotKey!
     private var statusItem: NSStatusItem!
+    private let questions = ReplyQuestions()
     private var activityPanel: OverlayPanel?
     private var activityClickMonitor: Any?
     private var activityOutsideMonitor: Any?
@@ -118,6 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
     private func handle(_ ev: [String: Any]) {
         guard let type = ev["type"] as? String else { return }
         switch type {
+        case "reply_question":
+            guard let id = ev["id"] as? String, let contact = ev["contact"] as? String,
+                  let message = ev["message"] as? String else { return }
+            questions.enqueue(id, contact, message) { [weak self] text, remember in
+                self?.bridge.send(["type": "reply_decision", "id": id, "text": text, "remember": remember])
+            }
+        case "dismiss_question":
+            if let id = ev["id"] as? String { questions.remove(id) }
         case "show":
             overlay.show(focus: ev["focus"] as? Bool ?? true)
         case "hide":

@@ -156,6 +156,10 @@ class UI:
             if text:
                 self.commands.put({"type": "ask", "text": text})
             return
+        if t == "reply_decision":
+            from .auto_reply import owner_reply
+            owner_reply(msg.get("id"), msg.get("text") or "", msg.get("remember") is True)
+            return
         if t == "enable_mic":
             self.commands.put({"type": t})
             return

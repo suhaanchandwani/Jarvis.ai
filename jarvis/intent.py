@@ -750,6 +750,8 @@ def parse(text: str):
         return "_focus_mode", {"enabled": False}
     if re.fullmatch(r"(?:i(?:'m| am) (?:back|online)|stop (?:watching whatsapp|replying))", text.strip(" .!?"), re.I):
         return "_auto_reply", {"enabled": False}
+    if re.fullmatch(r"(?:deal with|handle|reply to|answer) (?:my |the )?(?:unread )?(?:whatsapp )?(?:chats|dms|messages)", t, re.I):
+        return "_deal_with_chats", {}
     auto_reply = re.fullmatch(
         r"(?:(turn on|turn off|enable|disable|start|stop) )?whatsapp auto[ -]repl(?:y|ies)(?: (on|off))?",
         text.strip().rstrip(".!?"), re.I,
@@ -1115,6 +1117,9 @@ def handle(text: str):
         if result.startswith(("Requested a WhatsApp voice call to ", "I played your alert to ")) or " replied, “" in result:
             _recent_recipient = (args["contact"], time.monotonic())
         return result
+    if name == "_deal_with_chats":
+        from .auto_reply import deal_with_chats
+        return deal_with_chats()
     if name == "_auto_reply":
         from .auto_reply import set_enabled
         return set_enabled(**args)

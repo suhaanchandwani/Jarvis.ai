@@ -238,7 +238,7 @@ def _close_chat(tree):
     return False
 
 
-def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False):
+def send(contact, body, post, started=None, incoming=None, leave=False, linked_number=None, for_call=False, require_group=False, direct_only=False):
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     start = time.monotonic()
     deadline = start + 15
@@ -298,7 +298,7 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
             elements = tree.elements(skip_messages=True) if for_call else tree.elements()
             for el in elements:
                 role = tree.text(el, "AXRole")
-                if require_group and role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "group_info":
+                if (require_group or direct_only) and role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "group_info":
                     enabled = tree.attr(el, "AXEnabled")
                     group_header |= bool(enabled and _boolean_value(enabled))
                 if role == "AXMenuItem" and tree.text(el, "AXIdentifier") == "chats" and tree.text(el, "AXTitle") == "Chats":
@@ -339,9 +339,9 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                                     resolved_chat = label
                             break
                 identifier = tree.text(el, "AXIdentifier")
-                if require_group and desc in {"group info", "group information"}:
+                if (require_group or direct_only) and desc in {"group info", "group information"}:
                     group_header = True
-                if for_call and identifier == "NavigationBar_CallButton" and desc.startswith("start voice call with "):
+                if (for_call or direct_only) and identifier == "NavigationBar_CallButton" and desc.startswith("start voice call with "):
                     call_labels.add(desc[len("start voice call with "):])
                 if identifier == "TokenizedSearchBar_TextView" and _is_chat_search(tree, el):
                     searches.append(el)
@@ -374,6 +374,8 @@ def send(contact, body, post, started=None, incoming=None, leave=False, linked_n
                 rows = search_rows
             if generic_group_label and group_header and not correct:
                 correct, resolved_chat = True, generic_group_label
+            if correct and direct_only and (group_header or resolved_chat.casefold() not in call_labels):
+                return "direct chat not verified"
             if correct:
                 outgoing = sum(_outgoing_description(d, resolved_chat, body_clean, group=require_group)
                                for d in outgoing_labels)
