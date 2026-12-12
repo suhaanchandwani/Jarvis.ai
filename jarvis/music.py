@@ -1477,7 +1477,22 @@ def _control_music(action, query, foreground):
         return _play_favourites()
     if action == "next":
         # Send the transport action and read its result in the same process.
-        script = _NOW.replace('    if player state is stopped', '    next track\n    if player state is stopped', 1)
+        script = _NOW.replace('    if player state is stopped', '''
+    set previousID to missing value
+    try
+        set previousID to persistent ID of current track
+    end try
+    next track
+    if previousID is not missing value then
+        repeat 15 times
+            if player state is stopped then exit repeat
+            try
+                if persistent ID of current track is not previousID then exit repeat
+            end try
+            delay 0.1
+        end repeat
+    end if
+    if player state is stopped''', 1)
         ok, text = osascript(script)
         return text if ok else f"Music error: {text}"
     if action in _SIMPLE:
