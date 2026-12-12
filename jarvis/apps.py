@@ -1,6 +1,7 @@
 """Open Mac apps, and search inside them when asked."""
 import re
 import time
+import subprocess
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -160,6 +161,9 @@ def navigation(text):
     folder = re.fullmatch(r"(?:open|show(?: me)?|take me to|bring up) (?:my |the )?(downloads|desktop|documents|pictures|movies|music|applications)( folder)?(?: in finder)?", text, re.I)
     if folder and (folder[1].lower() != "music" or folder[2] or text.lower().endswith("in finder")):
         return "_finder", {"folder": folder[1].lower()}
+    named_folder = re.fullmatch(r"(?:open(?: up)?|show(?: me)?|find|take me to|bring up|go to) (?:my |the )?(.+?) folder(?: in finder)?", text, re.I)
+    if named_folder:
+        return "_named_folder", {"name": named_folder[1]}
     file = re.fullmatch(r"(?:find|show(?: me)?|reveal) (.+?) in (?:my |the )?(downloads|desktop|documents|pictures|movies|music)(?: folder)?", text, re.I)
     if file:
         return "_finder", {"folder": file[2].lower(), "filename": file[1]}
@@ -183,6 +187,28 @@ def navigation(text):
         if target.casefold() in _ALIASES:
             return "open_app", {"app": target.lower(), "query": opened[2] or ""}
     return None
+
+
+def open_named_folder(name):
+    # Treat spoken text as a literal Spotlight value, never as query syntax.
+    literal = re.sub(r'[\\"*?]', lambda match: "\\" + match[0], name)
+    query = f'kMDItemFSName == "{literal}"cd && kMDItemContentTypeTree == "public.folder"'
+    try:
+        result = mac_run(["mdfind", "-onlyin", str(Path.home()), "-0", query],
+                         capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return "I couldn't search for that folder in Spotlight."
+    if result.returncode:
+        return "I couldn't search for that folder in Spotlight."
+    matches = sorted({Path(path) for path in result.stdout.split("\0") if path}, key=str)
+    if not matches:
+        return f"I couldn't find an indexed folder named {name}."
+    if len(matches) > 1:
+        locations = ", ".join(str(path.parent) for path in matches[:3])
+        return f"I found {len(matches)} folders named {name}, including in {locations}. Which location did you mean?"
+    if mac_run(["open", str(matches[0])]).returncode:
+        return f"Finder couldn't open {matches[0].name}."
+    return f"Opened {matches[0].name}."
 
 
 def finder(folder, filename=""):

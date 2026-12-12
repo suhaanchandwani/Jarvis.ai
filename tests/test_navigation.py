@@ -37,3 +37,11 @@ class NavigationTests(unittest.TestCase):
             run.assert_called_with(["open", "-R", str(folder / "notes.pdf")])
             intent.handle("reveal notes.pdf in Downloads")
             run.assert_called_with(["open", "-R", str(folder / "notes.pdf")])
+
+    def test_open_named_folder_from_spotlight(self):
+        path = str(Path.home() / "Downloads" / "sample archive")
+        with patch.object(apps, "mac_run", side_effect=[
+            Mock(returncode=0, stdout=path + "\0"), Mock(returncode=0),
+        ]) as run:
+            self.assertEqual(intent.handle("Take me to my Sample Archive folder."), "Opened sample archive.")
+            run.assert_called_with(["open", path])

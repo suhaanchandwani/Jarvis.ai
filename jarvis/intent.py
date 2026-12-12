@@ -1133,6 +1133,9 @@ def handle(text: str):
                 return line
         return None
     name, args = spec
+    if name == "_named_folder":
+        from .apps import open_named_folder
+        return open_named_folder(**args)
     if name == "_finder":
         from .apps import finder
         return finder(**args)
