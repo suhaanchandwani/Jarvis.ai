@@ -77,6 +77,20 @@ class VoiceOutputTests(unittest.TestCase):
         self.assertEqual(healthy.stop.call_count, 2)
         self.assertEqual(sounddevice.OutputStream.call_count, 2)
 
+    def test_worker_exits_without_finalizing_active_audio_threads(self):
+        import io
+        server = str(Path(tts.__file__).with_name("tts_server.py"))
+        for shutdown in ('{"cmd":"quit"}\n', ""):
+            with self.subTest(shutdown=shutdown), patch.dict(sys.modules, {
+                "sounddevice": Mock(), "numpy": Mock(), "kokoro_onnx": Mock(),
+            }), patch.object(sys, "argv", [server, "model", "voices"]), \
+                 patch.object(sys, "stdin", io.StringIO(shutdown)), \
+                 patch.object(sys, "stdout", io.StringIO()), patch("threading.Thread"), \
+                 patch("os._exit", side_effect=SystemExit(0)) as finish:
+                with self.assertRaises(SystemExit):
+                    runpy.run_path(server, run_name="__main__")
+                finish.assert_called_once_with(0)
+
     def test_parent_detects_partial_playback_as_failure(self):
         voice = tts._Kokoro()
         voice.ready.set()

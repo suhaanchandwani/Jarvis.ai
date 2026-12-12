@@ -268,3 +268,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # This disposable worker owns daemon threads in native synthesis and audio
+    # calls. Its protocol writes are flushed by emit(). On quit or stdin EOF,
+    # let macOS reclaim the process before Python tears down their CFFI modules.
+    os._exit(0)
