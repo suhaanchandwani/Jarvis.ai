@@ -73,7 +73,7 @@ def _wait_for_process_exit():
     return False
 
 
-def briefing():
+def briefing(*, unread=False):
     import json
     from .routines import focus_active
 
@@ -84,14 +84,18 @@ def briefing():
         poster = keys.ensure_poster(require_helper=True)
         if poster == "python":
             from .wa_access import incoming_previews
-            rows = incoming_previews()
+            rows = incoming_previews(unread=True) if unread else incoming_previews()
         elif poster == "helper":
-            rows = json.loads(keys.ask("wa-incoming", timeout=10))
+            rows = json.loads(keys.ask("wa-unread" if unread else "wa-incoming", timeout=10))
         else:
             return _AX_HELP
+        if unread and rows == {}:
+            return "No unread WhatsApp notifications were visible."
         if not isinstance(rows, dict) or not rows:
             return "I couldn't read any incoming chat previews. Open WhatsApp's Chats tab and try again."
-        lines = "\n".join(f"{name} | last from them: {text}" for name, text in list(rows.items())[:2])
+        previews = list(rows.items())[:2]
+        lines = "\n".join(f"{name} | last from them: {value[0] if unread else value}"
+                          for name, value in previews)
         return _llm_summary("your chats", lines, rundown=True, brief=True)
     except (OSError, ValueError, subprocess.SubprocessError, _WhatsAppLaunchError):
         return "I couldn't read WhatsApp chat previews."

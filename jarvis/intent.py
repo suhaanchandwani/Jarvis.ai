@@ -643,6 +643,20 @@ def _parse_desk(low: str):
 def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
     direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
+    combined = re.fullmatch(
+        r"((?:play|put on|start) .+?)(?:,)? (?:and(?: then)?|then|while you) "
+        r"((?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?(?:notifications|chats|dms|messages))",
+        direct, re.I,
+    )
+    if combined:
+        playback = parse(combined[1])
+        followup = parse(combined[2])
+        if playback and playback[0] == "control_music" and followup and followup[0] in {"_notifications", "_deal_with_chats"}:
+            return "_music_and_notifications", {"music": combined[1], "followup": combined[2]}
+    if re.fullmatch(r"(?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?notifications", direct, re.I):
+        return "_notifications", {}
+    if re.fullmatch(r"play my jarvis", direct, re.I):
+        return "control_music", {"action": "favourites"}
     from .apps import navigation
     destination = navigation(direct)
     if destination:
@@ -1133,6 +1147,13 @@ def handle(text: str):
                 return line
         return None
     name, args = spec
+    if name == "_music_and_notifications":
+        playback = handle(args["music"])
+        notifications = handle(args["followup"])
+        return f"{playback.rstrip('. ')}. {notifications}"
+    if name == "_notifications":
+        from .whatsapp import briefing
+        return briefing(unread=True)
     if name == "_named_folder":
         from .apps import open_named_folder
         return open_named_folder(**args)

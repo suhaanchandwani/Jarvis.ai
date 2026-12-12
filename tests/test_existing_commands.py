@@ -56,3 +56,17 @@ class ExistingCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CombinedMusicTests(unittest.TestCase):
+    def test_music_then_unread_briefing(self):
+        with patch.object(intent, "call_tool", return_value="Playing Example.") as call, \
+             patch("jarvis.whatsapp.briefing", return_value="No unread WhatsApp notifications were visible.") as briefing:
+            reply = intent.handle("play my favorite songs and deal with my notifications")
+        call.assert_called_once_with("control_music", {"action": "favourites"})
+        briefing.assert_called_once_with(unread=True)
+        self.assertIn("Playing Example.", reply)
+        self.assertIn("No unread", reply)
+
+    def test_jarvis_shortcut_and_title_with_and(self):
+        self.assertEqual(intent.parse("play my Jarvis"), ("control_music", {"action": "favourites"}))
+        self.assertEqual(intent.parse("play Come and Get It")[1]["query"], "Come and Get It")
