@@ -322,10 +322,22 @@ class MusicVerificationTests(unittest.TestCase):
         with patch.object(music, "_open_music", return_value=True), \
              patch.object(music, "_favourite_names", return_value=["Favorite Songs"]), \
              patch.object(music, "osascript", return_value=(True, "Top Song\tArtist")), \
+             patch.object(music, "_confirm_playing", return_value=""), \
              patch.object(music, "_start_playlist_row", return_value="Playing Top Song") as start:
             self.assertEqual(music.control_music("favourites"), "Playing Top Song")
         start.assert_called_once_with("Favorite Songs", 1, "Top Song", "Artist",
                                       "from your favourite songs")
+
+    def test_favourites_verifies_native_playlist_play_before_using_return(self):
+        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "osascript", side_effect=[(True, "Top Song\tArtist"), (True, "Playing Top Song by Artist.")]) as script, \
+             patch.object(music, "_confirm_playing", return_value="Playing Top Song by Artist, from your favourite songs."), \
+             patch.object(music, "_current_playlist", return_value="Favourite Songs"), \
+             patch.object(music, "_repeat_all"), \
+             patch.object(music, "_start_playlist_row") as row:
+            self.assertIn("Playing Top Song", music._play_favourites())
+        script.assert_called_with(music._PLAY_PLAYLIST, args=["Favourite Songs", ""], timeout=15)
+        row.assert_not_called()
 
     def test_play_waits_for_music_window_after_opening(self):
         with patch.object(music, "osascript", side_effect=[(True, "false"), (True, "false"), (True, "true"), (True, "")]) as script, \

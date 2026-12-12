@@ -758,7 +758,16 @@ def _play_favourites() -> str:
         ok, metadata = osascript(_FIRST_PLAYLIST_TRACK, args=[playlist], timeout=12)
         if ok and metadata:
             name, _, artist = metadata.partition("\t")
-            return _start_playlist_row(playlist, 1, name, artist, "from your favourite songs")
+            suffix = "from your favourite songs"
+            # Start the playlist itself so Music builds Up Next in playlist order.
+            # A background window can ignore Return on a revealed row.
+            started, _ = osascript(_PLAY_PLAYLIST, args=[playlist, ""], timeout=15)
+            if started:
+                line = _confirm_playing(name, artist, suffix, stop_on_miss=False)
+                if line and _current_playlist() == playlist:
+                    threading.Thread(target=_repeat_all, daemon=True).start()
+                    return line
+            return _start_playlist_row(playlist, 1, name, artist, suffix)
     return "I couldn't find any songs in your Favourite Songs playlist."
 
 
