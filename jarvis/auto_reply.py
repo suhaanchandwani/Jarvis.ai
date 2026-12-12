@@ -48,6 +48,9 @@ def open_recap(contact):
 
 
 def deal_with_chats():
+    from .routines import focus_active
+    if focus_active():
+        return "WhatsApp is paused in Jarvis while focus mode is on."
     from .wa_access import _without_chat_suffix
     allowed = {_without_chat_suffix(name) for name in config.LOCAL.get("delegation_friends", [])}
     if not allowed:

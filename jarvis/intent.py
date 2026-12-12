@@ -644,7 +644,7 @@ def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
     direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
     combined = re.fullmatch(
-        r"((?:play|put on|start|resume|unpause) .+?)(?:,)? (?:and(?: then)?|then|while you) "
+        r"((?:play|put on|start|resume|unpause|pause) .+?)(?:,)? (?:and(?: then)?|then|while you) "
         r"((?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?(?:notifications|chats|dms|messages))",
         direct, re.I,
     )
@@ -653,7 +653,9 @@ def parse(text: str):
         followup = parse(combined[2])
         if playback and playback[0] == "control_music" and followup and followup[0] in {"_notifications", "_deal_with_chats"}:
             return "_music_and_notifications", {"music": combined[1], "followup": combined[2]}
-    if re.fullmatch(r"(?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?notifications", direct, re.I):
+    if re.fullmatch(r"(?:deal with|handle|reply to|answer) (?:my |the )?(?:unread )?(?:whatsapp )?notifications", direct, re.I):
+        return "_deal_with_chats", {}
+    if re.fullmatch(r"(?:check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?notifications", direct, re.I):
         return "_notifications", {}
     if re.fullmatch(r"(?:resume|unpause) (?:my|the) music", direct, re.I):
         return "control_music", {"action": "resume"}
@@ -1020,7 +1022,7 @@ def parse(text: str):
             return "timer", {"action": "set", "seconds": secs}
 
     if re.fullmatch(
-        r"(pause|pause the music|pause music|pause the song|stop the music|stop music|"
+        r"(pause|pause (?:my |the )?music|pause (?:my |the )?song|stop the music|stop music|"
         r"stop|stop it|stop talking|shut up|be quiet|quiet)",
         low,
     ):

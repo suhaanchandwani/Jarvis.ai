@@ -1495,6 +1495,17 @@ def _control_music(action, query, foreground):
     if player state is stopped''', 1)
         ok, text = osascript(script)
         return text if ok else f"Music error: {text}"
+    if action == "pause":
+        ok, state = osascript('''tell application "Music"
+    pause
+    repeat 12 times
+        if player state is paused then return "Paused."
+        if player state is stopped then return "Music is stopped."
+        delay 0.1
+    end repeat
+    return "Music hasn't paused."
+end tell''', timeout=6)
+        return state if ok and state else "I couldn't verify that Music paused."
     if action in _SIMPLE:
         ok, text = osascript(_SIMPLE[action])
         if not ok:

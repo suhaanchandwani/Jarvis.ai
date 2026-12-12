@@ -61,7 +61,7 @@ class CombinedMusicTests(unittest.TestCase):
     def test_music_then_unread_briefing(self):
         with patch.object(intent, "call_tool", return_value="Playing Example.") as call, \
              patch("jarvis.whatsapp.briefing", return_value="No unread WhatsApp notifications were visible.") as briefing:
-            reply = intent.handle("play my favorite songs and deal with my notifications")
+            reply = intent.handle("play my favorite songs and check my notifications")
         call.assert_called_once_with("control_music", {"action": "favourites"})
         briefing.assert_called_once_with(unread=True)
         self.assertIn("Playing Example.", reply)
@@ -73,8 +73,18 @@ class CombinedMusicTests(unittest.TestCase):
 
     def test_resume_music_even_when_whatsapp_needs_permission(self):
         with patch.object(intent, "call_tool", return_value="Playing Example.") as call, \
-             patch("jarvis.whatsapp.briefing", return_value="WhatsApp needs Accessibility permission.") as briefing:
+             patch("jarvis.auto_reply.deal_with_chats", return_value="WhatsApp needs Accessibility permission.") as delegate:
             reply = intent.handle("Resume my music and handle my notifications.")
         call.assert_called_once_with("control_music", {"action": "resume"})
-        briefing.assert_called_once_with(unread=True)
+        delegate.assert_called_once_with()
         self.assertEqual(reply, "Playing Example. WhatsApp needs Accessibility permission.")
+
+    def test_pause_my_music_verifies_player_state(self):
+        with patch.object(music, "osascript", return_value=(True, "Paused.")) as script:
+            self.assertEqual(intent.handle("Pause my music"), "Paused.")
+        self.assertIn("if player state is paused", script.call_args.args[0])
+
+    def test_handle_notifications_delegates(self):
+        with patch("jarvis.auto_reply.deal_with_chats", return_value="Delegated.") as delegate:
+            self.assertEqual(intent.handle("Handle my unread WhatsApp notifications."), "Delegated.")
+        delegate.assert_called_once_with()
