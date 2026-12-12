@@ -38,6 +38,21 @@ def whisper_prompt():
     return f"{config.WHISPER_PROMPT} {config.LOCAL.get('speech_hint', '')}".strip()
 
 
+# Only repair a complete spoken delegation command. A homophone inside a
+# dictated message or a longer sentence must retain the speaker's wording.
+_CHAT_DELEGATION = re.compile(
+    r"(?:(?:could|can|would|will) you )?(?:please[, ]+)?deal\s*(?:with|wit) "
+    r"my (?:unread )?(?:whatsapp )?(?:chats|chants|cats)(?:[, ]+please)?[.!?]*",
+    re.I,
+)
+
+
+def correct_spoken(text: str) -> str:
+    if _CHAT_DELEGATION.fullmatch(text.strip()):
+        return "Deal with my chats."
+    return correct(text)
+
+
 def correct(text: str) -> str:
     if not text:
         return text

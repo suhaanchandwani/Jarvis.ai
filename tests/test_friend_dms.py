@@ -15,6 +15,25 @@ class FriendDMTests(unittest.TestCase):
             self.assertEqual(list(auto_reply._chats), ["Friend 😘"])
             self.assertTrue(auto_reply._chats["Friend 😘"]["direct_only"])
 
+    def test_spoken_delegation_homophones_route_from_whisper(self):
+        import numpy as np
+        from jarvis import stt
+        clip = np.full(16000, 1800, dtype=np.int16)
+        for raw in ("Hey Jarvis, deal with my chants.", "Can you please deal with my cats?",
+                    "Deal with my chats.", "Dealwith my unread WhatsApp chats, please."):
+            with self.subTest(raw=raw), patch.object(stt, "_transcribe", return_value={"text": raw}):
+                heard = stt.transcribe(clip, followup=True)
+                self.assertEqual(heard, "Deal with my chats.")
+                self.assertEqual(intent.parse(heard), ("_deal_with_chats", {}))
+                self.assertEqual(stt.transcribe(clip, reply=True), raw)
+
+    def test_cat_language_outside_spoken_command_stays_literal(self):
+        from jarvis import vocab
+        for text in ("Tell Mum to deal with my cats.", "How should I deal with my cats?",
+                     "Deal with my cats while I'm away."):
+            self.assertEqual(vocab.correct_spoken(text), text)
+        self.assertEqual(vocab.correct("Deal with my cats."), "Deal with my cats.")
+
     def test_owner_answer_is_bound_to_the_visible_question(self):
         from concurrent.futures import Future
         answer = Future()

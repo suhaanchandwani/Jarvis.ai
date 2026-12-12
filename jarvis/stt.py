@@ -115,7 +115,7 @@ def transcribe(audio_int16: np.ndarray, *, reply=False, followup=False) -> str:
     if reply:
         return text
     text = re.sub(r"\bapa music\b", "Apple Music", text, flags=re.I)
-    return vocab.correct(text)
+    return vocab.correct_spoken(text)
 
 
 def transcribe_barge(audio_int16: np.ndarray) -> str:

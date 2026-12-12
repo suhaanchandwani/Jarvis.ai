@@ -16,7 +16,7 @@ WAKE_SOFT_THRESHOLD = 0.34
 # English-only small: far better titles than base, still light on 16 GB.
 WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 WHISPER_PROMPT = (
-    "Hey Jarvis. WhatsApp Mum. Pops. Apple Music. "
+    "Hey Jarvis. Deal with my chats. Unread WhatsApp messages. WhatsApp Mum. Pops. Apple Music. "
     "Solar Eclipse. Passionfruit. Die Trying. Drake. Gmail."
 )
 
