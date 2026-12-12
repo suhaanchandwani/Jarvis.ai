@@ -644,7 +644,7 @@ def parse(text: str):
     """Return (tool_name, args) or None. Messaging wins over music. WhatsApp by default."""
     direct = _POLITE.sub("", text.strip(), count=1).strip(" .?!")
     combined = re.fullmatch(
-        r"((?:play|put on|start) .+?)(?:,)? (?:and(?: then)?|then|while you) "
+        r"((?:play|put on|start|resume|unpause) .+?)(?:,)? (?:and(?: then)?|then|while you) "
         r"((?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?(?:notifications|chats|dms|messages))",
         direct, re.I,
     )
@@ -655,6 +655,8 @@ def parse(text: str):
             return "_music_and_notifications", {"music": combined[1], "followup": combined[2]}
     if re.fullmatch(r"(?:deal with|handle|check|summarize) (?:my |the )?(?:unread )?(?:whatsapp )?notifications", direct, re.I):
         return "_notifications", {}
+    if re.fullmatch(r"(?:resume|unpause) (?:my|the) music", direct, re.I):
+        return "control_music", {"action": "resume"}
     if re.fullmatch(r"play my jarvis", direct, re.I):
         return "control_music", {"action": "favourites"}
     from .apps import navigation

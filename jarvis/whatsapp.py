@@ -15,9 +15,9 @@ _CHROME = {
 }
 
 _AX_HELP = (
-    "macOS hasn't authorised this copy of Jarvis to press Send. "
-    "In System Settings, Privacy and Security, Accessibility, remove the existing Jarvis entry "
-    "and add Jarvis again from Applications."
+    "WhatsApp access needs macOS Accessibility permission. "
+    "In System Settings, Privacy and Security, Accessibility, enable Jarvis from Applications. "
+    "If it is already enabled, remove and re-add the Applications copy, then reopen Jarvis."
 )
 
 LAST_CONTACT = ""
@@ -636,7 +636,7 @@ def _scrape_thread(contact: str) -> str:
 
 _AX_RUNDOWN = (
     "I can't read your WhatsApp chats yet. In System Settings, Privacy and Security, "
-    "Accessibility, turn on Terminal and Python, then quit and reopen Terminal."
+    "Accessibility, enable Jarvis from Applications, then reopen Jarvis."
 )
 
 

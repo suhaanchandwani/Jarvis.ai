@@ -70,3 +70,11 @@ class CombinedMusicTests(unittest.TestCase):
     def test_jarvis_shortcut_and_title_with_and(self):
         self.assertEqual(intent.parse("play my Jarvis"), ("control_music", {"action": "favourites"}))
         self.assertEqual(intent.parse("play Come and Get It")[1]["query"], "Come and Get It")
+
+    def test_resume_music_even_when_whatsapp_needs_permission(self):
+        with patch.object(intent, "call_tool", return_value="Playing Example.") as call, \
+             patch("jarvis.whatsapp.briefing", return_value="WhatsApp needs Accessibility permission.") as briefing:
+            reply = intent.handle("Resume my music and handle my notifications.")
+        call.assert_called_once_with("control_music", {"action": "resume"})
+        briefing.assert_called_once_with(unread=True)
+        self.assertEqual(reply, "Playing Example. WhatsApp needs Accessibility permission.")
