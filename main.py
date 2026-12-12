@@ -1,5 +1,6 @@
 """Always-listening local voice assistant: wake word / hotkey / typed -> STT -> Ollama(tools) -> TTS."""
 from collections import deque
+from concurrent.futures import TimeoutError as FutureTimeout
 from functools import partial
 import os
 import signal
@@ -132,11 +133,42 @@ class Jarvis:
             text = vocab.correct(text or "")
         self.ui.state("thinking")
         try:
+            combined = intent.screen_music_reply(text)
+            if combined:
+                return _call(self.handle_screen_music_reply, *combined)
             return _call(self.brain.respond, text)
         except Exception as e:
             return f"Sorry, I couldn't reach my brain. {e}"
         finally:
             self.ui.emit_focus()
+
+    def handle_screen_music_reply(self, music_command, body):
+        screen = ""
+        request = self.ui.request_screen() if self.ui.enabled else None
+        try:
+            music = intent.handle(music_command)
+            if self.abort.is_set():
+                return music
+            message = intent.reply_to_unread(body)
+            if request:
+                try:
+                    screen = request[1].result(timeout=6)
+                except FutureTimeout:
+                    pass
+        finally:
+            if request:
+                self.ui.screen_requests.pop(request[0], None)
+        if self.abort.is_set():
+            return f"{music} {message}"
+        if screen:
+            self.brain.set_screen(screen)
+            try:
+                summary = self.brain._from_screen("Summarize the visible text in two short sentences.")
+            except Exception:
+                summary = "I captured the screen but couldn't summarize it."
+        else:
+            summary = "I couldn't read the screen. Option–Shift lets you select a window."
+        return f"{music} {message} {summary}"
 
     def deliver(self, reply: str, source: str):
         reply = clean_text(reply) or "Ok."

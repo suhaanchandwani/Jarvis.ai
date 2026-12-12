@@ -1,5 +1,6 @@
 """Deterministic commands. Messaging always beats music. WhatsApp is the default."""
 import re
+import subprocess
 import time
 from . import config, eggs
 from .remind import looks_like_schedule, parse_title, parse_when, schedule
@@ -638,6 +639,40 @@ def _parse_desk(low: str):
     if re.search(r"\bempty (?:the |my )?trash\b", low):
         return "desk", {"action": "trash"}
     return None
+
+
+def screen_music_reply(text):
+    direct = _POLITE.sub("", text.strip(), count=1)
+    match = re.fullmatch(
+        r"(?:read|summari[sz]e) (?:my|the|this) screen,? (?:and )?"
+        r"((?:skip|next) (?:this |the )?(?:track|song)),? (?:and )?"
+        r"(?:tell|message|text) (him|her|them) (?:that )?(.+)",
+        direct, re.I,
+    )
+    if match:
+        return match[1], match[3]
+
+
+def reply_to_unread(body):
+    from . import auto_reply, whatsapp
+    from .routines import focus_active
+
+    if focus_active():
+        return "WhatsApp is paused while Focus Mode is on."
+    try:
+        whatsapp._launch_app()
+        unread = auto_reply._unread(None)
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        return "I couldn't check unread WhatsApp chats. Who should I message?"
+    if len(unread) != 1:
+        return "Who should I message? I need a name to identify the chat."
+    contact, preview = next(iter(unread.items()))
+    result = whatsapp._named_chat(contact, body, incoming=preview, direct_only=True)
+    if result == f"WhatsApp message sent to {contact}.":
+        return f"Sent your message to {contact}."
+    if result in {"missing", "ambiguous chat"}:
+        return "I couldn't verify the WhatsApp recipient. Who should I message?"
+    return result
 
 
 def parse(text: str):

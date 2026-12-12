@@ -88,3 +88,25 @@ class CombinedMusicTests(unittest.TestCase):
         with patch("jarvis.auto_reply.deal_with_chats", return_value="Delegated.") as delegate:
             self.assertEqual(intent.handle("Handle my unread WhatsApp notifications."), "Delegated.")
         delegate.assert_called_once_with()
+
+class ScreenMusicReplyTests(unittest.TestCase):
+    def test_extracts_combined_spoken_request(self):
+        self.assertEqual(intent.screen_music_reply("Read my screen, skip this track, and tell him I’ll call in ten minutes."),
+                         ("skip this track", "I’ll call in ten minutes."))
+
+    def test_reply_refuses_ambiguous_unread_senders(self):
+        with patch("jarvis.routines.focus_active", return_value=False), \
+             patch("jarvis.whatsapp._launch_app"), \
+             patch("jarvis.auto_reply._unread", return_value={"A": ["Hi", "a"], "B": ["Hi", "b"]}), \
+             patch("jarvis.whatsapp._named_chat") as send:
+            self.assertIn("Who should I message?", intent.reply_to_unread("I'll call in ten minutes."))
+        send.assert_not_called()
+
+    def test_reply_passes_verified_unread_and_direct_chat_guard(self):
+        preview = ["Hi", "token"]
+        with patch("jarvis.routines.focus_active", return_value=False), \
+             patch("jarvis.whatsapp._launch_app"), \
+             patch("jarvis.auto_reply._unread", return_value={"Example": preview}), \
+             patch("jarvis.whatsapp._named_chat", return_value="WhatsApp message sent to Example.") as send:
+            intent.reply_to_unread("I'll call in ten minutes.")
+        send.assert_called_once_with("Example", "I'll call in ten minutes.", incoming=preview, direct_only=True)

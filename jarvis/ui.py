@@ -14,6 +14,8 @@ UI -> Python commands (queued for the main loop):
   {"type":"ptt","down":true|false}          Option+Space held / released
   {"type":"cancel"}                         Esc: stop speaking / listening
 """
+from concurrent.futures import Future
+from uuid import uuid4
 import json
 import os
 import queue
@@ -46,6 +48,7 @@ class UI:
         self._proc = None
         self.port = 0
         self.mic_status = "Starting microphone"
+        self.screen_requests = {}
 
     # ---- lifecycle -----------------------------------------------------
     def start(self):
@@ -138,6 +141,13 @@ class UI:
             except OSError:
                 pass
 
+    def request_screen(self):
+        request_id = uuid4().hex
+        result = Future()
+        self.screen_requests[request_id] = result
+        self.emit(type="capture_for_command", id=request_id)
+        return request_id, result
+
     def _on_command(self, msg):
         t = msg.get("type")
         if t == "ptt":
@@ -172,6 +182,11 @@ class UI:
             return
         if t == "enable_mic":
             self.commands.put({"type": t})
+            return
+        if t == "screen_for_command":
+            pending = self.screen_requests.pop(msg.get("id"), None)
+            if pending is not None:
+                pending.set_result(msg.get("text") or "")
             return
         if t == "screen":
             self.commands.put({"type": "screen", "text": msg.get("text") or "", "error": msg.get("error") or ""})

@@ -127,6 +127,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
             }
         case "dismiss_question":
             if let id = ev["id"] as? String { questions.remove(id) }
+        case "capture_for_command":
+            guard let id = ev["id"] as? String else { return }
+            Task {
+                var text = ""
+                if CGPreflightScreenCaptureAccess(), !screenCaptureBusy {
+                    screenCaptureBusy = true
+                    defer { screenCaptureBusy = false }
+                    text = (try? await ScreenRead.look().text) ?? ""
+                }
+                bridge.send(["type": "screen_for_command", "id": id, "text": text])
+            }
         case "show":
             overlay.show(focus: ev["focus"] as? Bool ?? true)
         case "hide":
