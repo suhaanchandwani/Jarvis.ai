@@ -201,6 +201,16 @@ class MusicVerificationTests(unittest.TestCase):
         search.assert_called_once_with("Favourite Songs", "Peace and Quiet", "", exact=True)
         queue.assert_called_once_with("Peace and Quiet", "Artist", prefer_next=False)
 
+    def test_queue_asks_for_artist_when_catalog_has_duplicate_titles(self):
+        hits = [dict(trackName="Prada Dem", artistName=artist) for artist in ("Artist 1", "Artist 2")]
+        with patch.object(music, "_favourite_names", return_value=[]), \
+             patch.object(music, "_current_playlist", return_value=""), \
+             patch.object(music, "_library_queue_hit", return_value=None), \
+             patch.object(music, "_itunes_songs", return_value=hits), \
+             patch.object(music, "mac_run") as launch:
+            self.assertIn("Which artist?", music._add_to_queue("Prada Dem", prefer_next=False))
+        launch.assert_not_called()
+
     def test_more_menu_must_belong_to_verified_song_row(self):
         from jarvis import key_helper, wa_access
 

@@ -1137,6 +1137,13 @@ def _queue_song(query: str, prefer_next: bool, *, exact=False):
         hits = [hit for hit in hits if _fold_title(artist) in _fold_title(hit.get("artistName") or "")]
     if exact:
         hits = [hit for hit in hits if _fold_title(hit.get("trackName")) == _fold_title(title)]
+    if not artist:
+        exact_artists = {
+            _fold_title(hit.get("artistName")) for hit in hits
+            if _fold_title(hit.get("trackName")) == _fold_title(title) and hit.get("artistName")
+        }
+        if len(exact_artists) > 1:
+            return f"I found several songs titled {title}. Which artist?"
     match = max(hits, key=lambda hit: _score_hit(hit, title, artist), default=None)
     if match and _score_hit(match, title, artist) >= 78:
         import json
