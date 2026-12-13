@@ -262,20 +262,13 @@ class Speaker:
             return
         self._interrupt.clear()
         combined = _Either(stop_event, self._interrupt)
-        # Separate a briefing into short jobs so it can be interrupted between sentences.
-        segments = re.split(r"(?<=[.!?])\s+", spoken) if spoken.startswith("Daily briefing.") else [spoken]
-        for segment in segments:
-            if combined.is_set():
-                return
-            if self.use_kokoro:
-                if not self._speak_kokoro(segment, combined, on_start):
-                    if not combined.is_set():
-                        print("Voice: Kokoro could not speak this reply.", flush=True)
-                    return
-            else:
-                if on_start:
-                    on_start()
-                self._say(segment, combined)
+        if self.use_kokoro:
+            if not self._speak_kokoro(spoken, combined, on_start) and not combined.is_set():
+                print("Voice: Kokoro could not speak this reply.", flush=True)
+        else:
+            if on_start:
+                on_start()
+            self._say(spoken, combined)
 
 
 class _Either:

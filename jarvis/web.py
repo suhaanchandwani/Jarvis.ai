@@ -1,7 +1,8 @@
 """Look things up on the public web so Jarvis is not stuck with training-cutoff answers."""
 import html as htmlmod
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -12,6 +13,11 @@ _UA = (
     "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 )
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,application/json"}
+
+_SEARCH_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="web-search")
+_SEARCH_BUDGET = 4.5
+_SOURCE_GRACE = 0.45
+_PAGE_BUDGET = 1.25
 
 _SKIP_HOSTS = {
     "duckduckgo.com",
@@ -126,7 +132,7 @@ def _get(url: str, timeout: float = 6, **kwargs):
 
 
 def _ddg_html(query: str):
-    r = _get("https://html.duckduckgo.com/html/", params={"q": query}, timeout=12)
+    r = _get("https://html.duckduckgo.com/html/", params={"q": query}, timeout=4)
     r.raise_for_status()
     out = []
     seen = set()
@@ -150,7 +156,7 @@ def _ddg_html(query: str):
 
 
 def _ddg_lite(query: str):
-    r = _get("https://lite.duckduckgo.com/lite/", params={"q": query}, timeout=12)
+    r = _get("https://lite.duckduckgo.com/lite/", params={"q": query}, timeout=4)
     r.raise_for_status()
     parser = _LiteParser()
     parser.feed(r.text)
@@ -172,7 +178,7 @@ def _ddg_instant(query: str) -> str:
     r = _get(
         "https://api.duckduckgo.com/",
         params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
-        timeout=8,
+        timeout=4,
         headers={"Accept": "application/json"},
     )
     r.raise_for_status()
@@ -230,7 +236,7 @@ def _infobox(title: str) -> str:
             "rvsection": 0,
             "format": "json",
         },
-        timeout=8,
+        timeout=4,
         headers={"Accept": "application/json"},
     )
     if r.status_code != 200:
@@ -262,7 +268,7 @@ def _wikipedia(query: str) -> str:
             "format": "json",
             "utf8": 1,
         },
-        timeout=8,
+        timeout=4,
         headers={"Accept": "application/json"},
     )
     r.raise_for_status()
@@ -275,7 +281,7 @@ def _wikipedia(query: str) -> str:
     slug = quote(title.replace(" ", "_"), safe="()_,:-")
     s = _get(
         f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}",
-        timeout=8,
+        timeout=4,
         headers={"Accept": "application/json"},
     )
     extract = ""
@@ -338,53 +344,66 @@ def search_web(query: str = "", url: str = "") -> str:
 
     lookup = _search_query(query)
     parts = []
-    results = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = {
-            pool.submit(_wikipedia, lookup): "wiki",
-            pool.submit(_ddg_instant, lookup): "instant",
-            pool.submit(_ddg_lite, query): "lite",
-            pool.submit(_ddg_html, query): "html",
-        }
-        for fut in as_completed(jobs):
-            kind = jobs[fut]
+    results = {}
+    jobs = {
+        _SEARCH_POOL.submit(_wikipedia, lookup): "wiki",
+        _SEARCH_POOL.submit(_ddg_instant, lookup): "instant",
+        _SEARCH_POOL.submit(_ddg_lite, query): "lite",
+        _SEARCH_POOL.submit(_ddg_html, query): "html",
+    }
+    pending = set(jobs)
+    deadline = time.monotonic() + _SEARCH_BUDGET
+    while pending:
+        done, pending = wait(pending, timeout=max(0, deadline - time.monotonic()),
+                             return_when=FIRST_COMPLETED)
+        if not done:
+            break
+        for job in done:
             try:
-                val = fut.result()
+                value = job.result()
             except Exception:
                 continue
-            if kind == "wiki" and val:
-                parts.append(val)
-            elif kind == "instant" and val:
-                parts.append("Instant answer: " + val)
-            elif kind in {"lite", "html"} and val:
-                for item in val:
-                    if item["url"] not in {r["url"] for r in results}:
-                        results.append(item)
-
-    def _rank(item):
-        host = _host(item.get("url") or "")
-        if host.endswith("apple.com") or host.endswith("support.apple.com"):
-            return 0
-        if "sidecar" in (item.get("title") or "").lower():
-            return 1
-        return 2
-
-    results.sort(key=_rank)
-    pages = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {pool.submit(_page_text, item["url"], 1600): item for item in results[:4]}
-        for fut, item in futs.items():
-            try:
-                body = fut.result() or ""
-            except Exception:
-                body = ""
-            snippet = item.get("snippet") or ""
-            chunk = body or snippet
-            if not chunk:
+            if not value:
                 continue
-            pages.append(f"From {item['title']}: {chunk[:1400]}")
+            kind = jobs[job]
+            if kind == "wiki":
+                parts.append(value)
+            elif kind == "instant":
+                parts.append("Instant answer: " + value)
+            else:
+                for item in value:
+                    current = results.get(item["url"])
+                    if current is None or len(item.get("snippet", "")) > len(current.get("snippet", "")):
+                        results[item["url"]] = item
+        if sum(bool(item.get("snippet")) for item in results.values()) >= 3:
+            deadline = min(deadline, time.monotonic() + _SOURCE_GRACE)
+    for job in pending:
+        job.cancel()
 
-    parts.extend(pages)
+    def rank(item):
+        host = _host(item["url"])
+        return (host != "apple.com" and not host.endswith(".apple.com"),
+                "sidecar" not in item["title"].lower())
+
+    selected = sorted(results.values(), key=rank)[:4]
+    snippets = sum(bool(item.get("snippet")) for item in selected)
+    pages = {}
+    if snippets < 3:
+        pages = {_SEARCH_POOL.submit(_page_text, item["url"], 1600): item["url"]
+                 for item in selected if not item.get("snippet")}
+    done, pending = wait(pages, timeout=_PAGE_BUDGET)
+    bodies = {}
+    for job in done:
+        try:
+            bodies[pages[job]] = job.result()
+        except Exception:
+            pass
+    for job in pending:
+        job.cancel()
+    for item in selected:
+        chunk = bodies.get(item["url"]) or item.get("snippet")
+        if chunk:
+            parts.append(f"From {item['title']}: {chunk[:1200]}")
     text = "\n\n".join(parts).strip()
     if not text:
         return f"No useful web results for {query}."

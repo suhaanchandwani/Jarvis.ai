@@ -37,28 +37,20 @@ def emit(**obj):
 
 
 def _split(text: str):
-    """Short first chunk so speech starts fast; then full sentences."""
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
-        return []
-    parts = re.split(r"(?<=[.!?;:])\s+(?=\S)", text)
-    # A long opening sentence delays the first sound: break it at a clause boundary.
-    if parts and len(parts[0]) > 70:
-        m = re.search(r"^(.{25,70}?[,;:—])\s+(.+)$", parts[0])
-        if m:
-            parts[0:1] = [m.group(1), m.group(2)]
-    out, buf = [], ""
-    for p in parts:
-        if not buf:
-            buf = p
-        elif len(buf) < 60 and out:  # keep the very first chunk short
-            buf = f"{buf} {p}"
+    """Keep sentences intact and give Kokoro context across short phrases."""
+    sentences = re.split(r"(?<=[.!?])\s+(?=\S)", re.sub(r"\s+", " ", text).strip())
+    chunks = []
+    block = ""
+    for sentence in sentences:
+        limit = 140 if not chunks else 240
+        if block and len(block) + 1 + len(sentence) > limit:
+            chunks.append(block)
+            block = sentence
         else:
-            out.append(buf)
-            buf = p
-    if buf:
-        out.append(buf)
-    return out
+            block = f"{block} {sentence}".strip()
+    if block:
+        chunks.append(block)
+    return chunks
 
 
 class Player:
@@ -208,7 +200,7 @@ def main():
     try:  # first inference is slow; take the hit now, not on the first reply
         kokoro.create(
             "Ready.", voice=voice, speed=speed, lang=lang,
-            sentence_pause=0.2, clause_pause=0.1,
+            sentence_pause=0.24, clause_pause=0.13,
         )
     except Exception as e:
         emit(ev="error", text=f"kokoro voice '{voice_spec}' failed: {e}")
@@ -219,13 +211,14 @@ def main():
 
     def synth(job_id, text: str, gen: int):
         started = False
-        for chunk in _split(text):
+        chunks = _split(text)
+        for index, chunk in enumerate(chunks):
             if player.gen != gen:
                 return
             try:
                 samples, _ = kokoro.create(
                     chunk, voice=voice, speed=speed, lang=lang,
-                    sentence_pause=0.2, clause_pause=0.1,
+                    sentence_pause=0.24, clause_pause=0.13,
                 )
             except Exception:
                 emit(ev="chunk_failed", id=job_id)
@@ -236,8 +229,8 @@ def main():
                 started = True
                 emit(ev="start", id=job_id)
             pcm = _deepen(np.asarray(samples, dtype=np.float32), semitones)
-            # tiny tail so sentences do not butt against each other
-            pcm = np.concatenate([pcm, np.zeros(int(sr * 0.08), dtype=np.float32)])
+            if index < len(chunks) - 1:
+                pcm = np.concatenate([pcm, np.zeros(int(sr * 0.16), dtype=np.float32)])
             player.q.put(("audio", gen, (pcm, job_id)))
         if player.gen == gen:
             player.q.put(("done", gen, job_id))

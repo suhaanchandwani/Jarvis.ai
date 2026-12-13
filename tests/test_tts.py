@@ -37,6 +37,13 @@ class VoiceTests(unittest.TestCase):
 
 
 class VoiceOutputTests(unittest.TestCase):
+    def test_speech_keeps_the_opening_sentence_and_its_clause_together(self):
+        with patch.dict(sys.modules, {"sounddevice": Mock(), "numpy": Mock(), "kokoro_onnx": Mock()}):
+            module = runpy.run_path(str(Path(tts.__file__).with_name("tts_server.py")))
+        sentence = "If you leave now, you can make it there before the weather turns and the evening traffic picks up."
+        self.assertEqual(module["_split"](sentence + " Take a jacket."), [sentence + " Take a jacket."])
+        self.assertEqual(module["_split"](f"{sentence} {sentence}"), [sentence, sentence])
+
     def test_failed_audio_job_is_not_played_in_pieces_and_next_job_recovers(self):
         class AudioError(Exception):
             pass
