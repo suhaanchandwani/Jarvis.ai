@@ -926,7 +926,7 @@ class _FavouritesReadError(RuntimeError):
     """Music failed to read the playlist, so catalog fallback would be speculative."""
 
 
-def _best_in_playlist(plist: str, title: str, artist: str):
+def _best_in_playlist(plist: str, title: str, artist: str, *, exact=False):
     ok, text = osascript(_LIST_PLAYLIST, args=[plist], timeout=90)
     if not ok and plist in _FAV_NAMES:
         raise _FavouritesReadError("I couldn't read Favourite Songs in Apple Music. Please try again.")
@@ -944,6 +944,8 @@ def _best_in_playlist(plist: str, title: str, artist: str):
             continue
         name = parts[1]
         art = parts[2] if len(parts) > 2 else ""
+        if exact and _fold_title(title) != _fold_title(name):
+            continue
         _remember_title(name, art)
         score = _track_score(name, art, title, artist)
         if score > best_s:
@@ -1064,7 +1066,7 @@ end run
     return ok and (text or "").strip() == "REVEALED"
 
 
-def _library_queue_hit(title: str, artist: str):
+def _library_queue_hit(title: str, artist: str, *, exact=False):
     ok, text = osascript(_SEARCH_HITS, args=[title], timeout=40)
     if not ok or not (text or "").strip():
         return None
@@ -1074,6 +1076,8 @@ def _library_queue_hit(title: str, artist: str):
         if len(parts) < 2:
             continue
         name, art = parts[0], parts[1]
+        if exact and _fold_title(title) != _fold_title(name):
+            continue
         _remember_title(name, art)
         score = _track_score(name, art, title, artist)
         if score > best_s:
@@ -1084,6 +1088,21 @@ def _library_queue_hit(title: str, artist: str):
 
 
 def _add_to_queue(query: str, prefer_next: bool = True) -> str:
+    names = re.split(r",\s*(?:and\s+)?|\s+and\s+", _strip_playlist_ctx(query), flags=re.I)
+    names = [name.strip() for name in names if name.strip()]
+    if prefer_next or len(names) < 2:
+        return _queue_song(query, prefer_next=prefer_next)
+
+    # Check the full title first. Search-only misses can fall back to the list,
+    # but a failed queue action for a real title must never queue other tracks.
+    whole = _queue_song(query, prefer_next=False, exact=True)
+    if whole is not None:
+        return whole
+    suffix = " from my favourites" if _wants_favourites(query) else ""
+    return " ".join(_queue_song(name + suffix, prefer_next=False) for name in names)
+
+
+def _queue_song(query: str, prefer_next: bool, *, exact=False):
     title, artist = _split_song_artist(query)
     heard = f"{title} by {artist}" if artist else title
     if not title:
@@ -1091,14 +1110,14 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     from . import keys
 
     favourites = _favourite_names()
-    candidates = ((plist, _best_in_playlist(plist, title, artist)) for plist in favourites)
+    candidates = ((plist, _best_in_playlist(plist, title, artist, exact=exact)) for plist in favourites)
     found = next(((plist, track) for plist, track in candidates if track), None)
     if not found:
         if _wants_favourites(query):
-            return f"I couldn't find {heard} in your favourite songs."
+            return None if exact else f"I couldn't find {heard} in your favourite songs."
         current = _current_playlist()
         if _keepable_playlist(current) and current not in favourites:
-            track = _best_in_playlist(current, title, artist)
+            track = _best_in_playlist(current, title, artist, exact=exact)
             if track:
                 found = current, track
     if found:
@@ -1107,7 +1126,7 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
             _reveal_for_queue(plist, idx, name)
         # The row helper also verifies the title and artist independently.
         return _queue_named(name, art, prefer_next=prefer_next)
-    hit = _library_queue_hit(title, artist)
+    hit = _library_queue_hit(title, artist, exact=exact)
     if hit:
         found_name, found_art = hit
         ok, revealed = osascript(_REVEAL_LIBRARY, args=[found_name, found_name, found_art], timeout=30)
@@ -1116,6 +1135,8 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
     hits = _itunes_songs(f"{title} {artist}".strip())
     if artist:
         hits = [hit for hit in hits if _fold_title(artist) in _fold_title(hit.get("artistName") or "")]
+    if exact:
+        hits = [hit for hit in hits if _fold_title(hit.get("trackName")) == _fold_title(title)]
     match = max(hits, key=lambda hit: _score_hit(hit, title, artist), default=None)
     if match and _score_hit(match, title, artist) >= 78:
         import json
@@ -1132,7 +1153,9 @@ def _add_to_queue(query: str, prefer_next: bool = True) -> str:
             if result == "ok":
                 return f"Added {who} to {'Play Next' if prefer_next else 'the queue'}."
         return f"I found {who} on Apple Music, but couldn't confirm it was queued."
-    return f"I couldn't find {heard}."
+    if exact and hit:
+        return _queue_failure(f"{found_name} by {found_art}" if found_art else found_name)
+    return None if exact else f"I couldn't find {heard}."
 
 
 def _play_library_search(title: str, artist: str) -> str:

@@ -171,6 +171,36 @@ class MusicVerificationTests(unittest.TestCase):
         press.assert_called_once_with("music-browser", timeout=8)
         queue.assert_called_once_with("Princess", "Drake", prefer_next=False)
 
+    def test_add_two_songs_to_queue_in_requested_order(self):
+        tracks = {
+            "die trying": (1, "Die Trying", "Drake"),
+            "prada dem": (2, "Prada Dem", "Gunna"),
+        }
+        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "_best_in_playlist",
+                          side_effect=lambda plist, title, artist, **kwargs: tracks.get(title)), \
+             patch.object(music, "_current_playlist", return_value=""), \
+             patch.object(music, "_library_queue_hit", return_value=None), \
+             patch.object(music, "_itunes_songs", return_value=[]), \
+             patch.object(music, "_reveal_for_queue", return_value=True), \
+             patch.object(music, "_queue_named", side_effect=["Added Die Trying.", "Added Prada Dem."]) as queue:
+            self.assertEqual(intent.handle("add die trying and prada dem to queue"),
+                             "Added Die Trying. Added Prada Dem.")
+        self.assertEqual(queue.call_args_list, [
+            call("Die Trying", "Drake", prefer_next=False),
+            call("Prada Dem", "Gunna", prefer_next=False),
+        ])
+
+    def test_title_with_and_is_queued_as_a_single_song(self):
+        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+             patch.object(music, "_best_in_playlist", return_value=(4, "Peace and Quiet", "Artist")) as search, \
+             patch.object(music, "_reveal_for_queue", return_value=True), \
+             patch.object(music, "_queue_named", return_value="Music didn't accept the queue command.") as queue:
+            self.assertEqual(music._add_to_queue("Peace and Quiet", prefer_next=False),
+                             "Music didn't accept the queue command.")
+        search.assert_called_once_with("Favourite Songs", "Peace and Quiet", "", exact=True)
+        queue.assert_called_once_with("Peace and Quiet", "Artist", prefer_next=False)
+
     def test_more_menu_must_belong_to_verified_song_row(self):
         from jarvis import key_helper, wa_access
 
