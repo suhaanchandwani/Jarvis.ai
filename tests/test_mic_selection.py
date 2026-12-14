@@ -64,7 +64,7 @@ class MicrophoneSelectionTests(unittest.TestCase):
             self.assertEqual(mic.device_name, "Built-in")
             failed_stream.close.assert_called_once()
 
-    def test_hold_during_startup_records_only_if_still_held(self):
+    def load_app(self):
         import importlib.util
 
         spec = importlib.util.spec_from_file_location("jarvis_test_main", Path(__file__).parents[1] / "main.py")
@@ -72,6 +72,19 @@ class MicrophoneSelectionTests(unittest.TestCase):
         with patch.dict(sys.modules, {"jarvis.stt": Mock(), "sounddevice": Mock()}), \
              patch.object(sys, "stdout", Mock()), patch.object(sys, "stderr", Mock()):
             spec.loader.exec_module(app)
+        return app
+
+    def test_spoken_mic_selection_allows_a_unique_partial_name(self):
+        app = self.load_app()
+        jarvis = app.Jarvis.__new__(app.Jarvis)
+        jarvis.select_microphone = Mock(return_value="selected")
+        with patch.object(app.audio, "input_devices", return_value={1: "Mac mini Microphone", 2: "USB Input"}):
+            self.assertEqual(jarvis.microphone_command("switch my mic to USB"), "selected")
+            jarvis.select_microphone.assert_called_once_with("USB")
+            self.assertIsNone(jarvis.microphone_command("switch to Safari"))
+
+    def test_hold_during_startup_records_only_if_still_held(self):
+        app = self.load_app()
 
         for release_before_connection in (False, True):
             with self.subTest(release_before_connection=release_before_connection):

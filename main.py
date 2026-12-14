@@ -168,7 +168,7 @@ class Jarvis:
         target = match[1]
         default = re.fullmatch(r"(?:system )?default(?: (?:mic|microphone))?", target, re.I)
         exact_device = any(name.casefold() == target.casefold() for name in audio.input_devices().values())
-        if not (exact_device or (default and ("mic" in command.casefold())) or re.search(r"(?:mic|microphone)", command, re.I)):
+        if not (exact_device or (default and ("mic" in command.casefold())) or re.search(r"\b(?:mic|microphone)\b", command, re.I)):
             return None
         return self.select_microphone("" if default else target)
 
