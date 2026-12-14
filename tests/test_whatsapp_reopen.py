@@ -37,6 +37,15 @@ class WhatsAppReopenTests(unittest.TestCase):
         self.screen_locked = locked.start()
         self.addCleanup(locked.stop)
 
+    def test_summary_falls_back_to_native_when_system_events_lacks_access(self):
+        with patch.object(whatsapp, "_open_app"), patch.object(whatsapp.time, "sleep"), \
+             patch.object(whatsapp, "_scrape_chats", return_value="NO_ACCESS"), \
+             patch.object(whatsapp.keys, "ax_trusted", side_effect=[True, False]), \
+             patch.object(whatsapp, "briefing", return_value="Incoming previews") as briefing:
+            self.assertEqual(whatsapp._summarize(""), "Incoming previews")
+            self.assertEqual(whatsapp._summarize(""), whatsapp._AX_HELP)
+        briefing.assert_called_once_with()
+
     def test_verified_call_button_can_prepare_chat_with_no_composer(self):
         class CallWindow(ChatWindow):
             def elements(self, *, skip_messages):

@@ -147,6 +147,7 @@ enum Metal {
 // MARK: - Root Overlay
 
 struct OverlayView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var onDismiss: () -> Void
     @FocusState private var focused: Bool
@@ -179,6 +180,11 @@ struct OverlayView: View {
 
                 Island(model: model, focused: $focused, pictureHeight: pictureH)
                     .frame(width: islandW)
+                    .scaleEffect(model.isPresented || reduceMotion ? 1 : 0.94)
+                    .offset(y: model.isPresented || reduceMotion ? 0 : -8)
+                    .blur(radius: model.isPresented || reduceMotion ? 0 : 3)
+                    .animation(reduceMotion ? .easeOut(duration: 0.15) :
+                               .spring(response: 0.32, dampingFraction: 0.82), value: model.isPresented)
                     .rotation3DEffect(
                         .degrees(model.fx == "roll" ? 360 : 0),
                         axis: (x: 1, y: 0.12, z: 0)
@@ -186,6 +192,9 @@ struct OverlayView: View {
                     .animation(.easeInOut(duration: 0.8), value: model.fx == "roll")
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
+            .opacity(model.isPresented ? 1 : 0)
+            .allowsHitTesting(model.isPresented)
+            .animation(.easeOut(duration: 0.18), value: model.isPresented)
         }
         .onExitCommand(perform: onDismiss)
         .onChange(of: model.focusRequest) { _, _ in
@@ -221,10 +230,6 @@ private struct Island: View {
     var focused: FocusState<Bool>.Binding
     var pictureHeight: CGFloat = 0
 
-    private var isActive: Bool {
-        model.waiting || model.state == .listening || model.state == .speaking
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Header(model: model)
@@ -233,71 +238,42 @@ private struct Island: View {
 
             if model.hasExchange {
                 ResultCard(model: model, pictureHeight: pictureHeight)
-                    .transition(.asymmetric(
-                        insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 7)).combined(with: .scale(scale: 0.99, anchor: .top)),
-                        removal: .opacity
-                    ))
+                    .clipped()
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             } else {
                 SuggestionRow(model: model)
                     .transition(.opacity)
             }
 
-            Divider()
-                .overlay(
-                    LinearGradient(
-                        colors: [.clear, Color.white.opacity(0.10), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .padding(.top, 2)
-
             Hint(timerOn: model.timerLive)
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 20)
-        .padding(.bottom, 16)
+        .padding(14)
         .background {
-            Ambient(state: model.state, level: model.level)
-                .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(Color.black.opacity(0.62))
+                }
         }
-        .liquidGlass(corner: 30, stroke: 0.28, lit: isActive)
-        .animation(Model.spring, value: model.hasExchange)
-        .animation(.easeOut(duration: 0.22), value: model.state)
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.05)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.5
+                )
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.hasExchange)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.replyText)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.timerLive)
     }
 }
-
-private struct Ambient: View {
-    let state: JState
-    let level: Double
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            let energy = state == .listening
-                ? 0.14 + level * 0.15
-                : (state == .speaking ? 0.12 : (state == .thinking || state == .transcribing ? 0.15 : 0.06))
-
-            ZStack {
-                Circle()
-                    .fill(Metal.platinum.opacity(energy))
-                    .frame(width: 240, height: 240)
-                    .blur(radius: 52)
-                    .offset(x: 92, y: -42 + 7 * sin(t * 0.35))
-
-                Circle()
-                    .fill(Metal.iceGlow.opacity(energy * 0.65))
-                    .frame(width: 180, height: 180)
-                    .blur(radius: 44)
-                    .offset(x: -88, y: 48 + 6 * cos(t * 0.28))
-            }
-        }
-    }
-}
-
-// MARK: - Header
 
 private struct Header: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
 
     private var caption: String {
@@ -305,18 +281,23 @@ private struct Header: View {
         case .idle: return "Ready"
         case .listening: return "Listening"
         case .transcribing: return "Transcribing"
-        case .thinking: return "Synthesizing"
+        case .thinking: return "Thinking"
         case .speaking: return "Speaking"
         }
     }
 
-    private var dotOpacity: Double {
-        model.state == .idle ? 0.45 : 0.95
+    private var statusColor: Color {
+        switch model.state {
+        case .idle: return .green
+        case .listening: return .cyan
+        case .thinking, .transcribing: return .orange
+        case .speaking: return Metal.platinum
+        }
     }
 
     var body: some View {
         HStack(spacing: 13) {
-            Logo(size: 36, lineWidth: 1.35, state: model.state, level: model.level)
+            Logo(size: 36, lineWidth: 0.6, state: model.state, level: model.level)
                 .onTapGesture { model.tapLogo() }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -329,10 +310,15 @@ private struct Header: View {
 
                     // Precision Condensed HUD Status Pill
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(Color.white.opacity(dotOpacity))
-                            .frame(width: 4.5, height: 4.5)
-                            .shadow(color: .white.opacity(model.state == .idle ? 0 : 0.7), radius: 4)
+                        TimelineView(.animation(minimumInterval: 1 / 30,
+                                                 paused: reduceMotion || !model.waiting)) { timeline in
+                            let pulse = reduceMotion || !model.waiting ? 1 :
+                                1.125 + 0.125 * sin(timeline.date.timeIntervalSinceReferenceDate * 5)
+                            Circle().fill(statusColor)
+                                .frame(width: 4.5, height: 4.5)
+                                .scaleEffect(pulse)
+                        }
+                        .frame(width: 6, height: 6)
 
                         Text(caption)
                             .font(sfc(10, .semibold))
@@ -342,14 +328,8 @@ private struct Header: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Color.white.opacity(model.state == .idle ? 0.04 : 0.09))
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(Color.white.opacity(model.state == .idle ? 0.10 : 0.24), lineWidth: 0.75)
-                            )
-                    )
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.state)
                 }
 
                 Text("LOCAL NEURAL CORE")
@@ -379,20 +359,11 @@ private struct Header: View {
 private struct LiveClock: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
-            Text(tl.date, format: Date.FormatStyle(date: .omitted, time: .shortened))
+            Text(tl.date.formatted(.dateTime.hour().minute()).uppercased())
                 .font(sfm(11.5, .medium))
                 .tracking(0.5)
                 .foregroundStyle(.white.opacity(0.52))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.035))
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
-                        )
-                )
+                .fixedSize()
                 .help("Current system time")
         }
     }
@@ -416,8 +387,7 @@ private struct TimerBadge: View {
                 .foregroundStyle(.white.opacity(0.94))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .liquidGlass(corner: 11, stroke: 0.24, lit: true)
-                .liquidWobble(corner: 11)
+                .background(Color.white.opacity(0.09), in: Capsule())
                 .help("\(model.timerLabel) — keeps running if you hit Esc")
             }
         }
@@ -642,8 +612,11 @@ private struct Logo: View {
 // MARK: - Command Input Pill
 
 private struct InputPill: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var focused: FocusState<Bool>.Binding
+
+    private var listening: Bool { model.state == .listening }
 
     private var placeholder: String {
         switch model.state {
@@ -670,6 +643,8 @@ private struct InputPill: View {
             ZStack(alignment: .leading) {
                 if model.input.isEmpty {
                     PromptPlaceholder(state: model.state, fallback: placeholder)
+                        .id(model.state)
+                        .transition(.opacity)
                         .allowsHitTesting(false)
                 }
 
@@ -704,22 +679,25 @@ private struct InputPill: View {
 
             Button(action: { model.toggleTalking() }) {
                 ZStack {
-                    if model.state == .listening {
-                        Circle()
-                            .fill(Color.white.opacity(0.14))
-                            .frame(width: 34, height: 34)
+                    if listening {
+                        HStack(spacing: 2.5) {
+                            ForEach(Array([0.52, 1.0, 0.76, 0.42].enumerated()), id: \.offset) { _, weight in
+                                Capsule().fill(Color.cyan.opacity(0.9))
+                                    .frame(width: 2.5, height: 3 + 15 * min(1, max(0, model.level)) * weight)
+                            }
+                        }
+                        .animation(reduceMotion ? nil : .interactiveSpring(response: 0.15, dampingFraction: 0.7),
+                                   value: model.level)
+                        .transition(.opacity)
+                    } else {
+                        Image(systemName: "mic.fill")
+                            .font(sf(13, .semibold))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .transition(.opacity)
                     }
-                    Image(systemName: "mic.fill")
-                        .font(sf(13, .semibold))
-                        .foregroundStyle(.white.opacity(model.state == .listening ? 0.98 : 0.72))
                 }
                 .frame(width: 34, height: 34)
-                .liquidGlass(
-                    corner: 17,
-                    stroke: model.state == .listening ? 0.45 : 0.18,
-                    lit: model.state == .listening
-                )
-                .liquidWobble(corner: 17)
+                .background(listening ? Color.cyan.opacity(0.14) : .white.opacity(0.07), in: Circle())
             }
             .buttonStyle(.plain)
             .focusable(false)
@@ -728,16 +706,15 @@ private struct InputPill: View {
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 50)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.black.opacity(0.22))
-        )
-        .liquidGlass(
-            corner: 18,
-            stroke: model.state == .listening ? 0.38 : 0.18,
-            lit: model.state == .listening
-        )
-        .liquidWobble(corner: 18, amount: 0.65)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(listening ? Color.cyan.opacity(0.62) : .white.opacity(focused.wrappedValue ? 0.23 : 0.11),
+                              lineWidth: listening ? 1 : 0.5)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: listening ? .cyan.opacity(0.16) : .clear, radius: 10)
+        .animation(.easeInOut(duration: 0.18), value: model.state)
         .animation(.easeOut(duration: 0.16), value: model.input.isEmpty)
     }
 }
@@ -828,6 +805,7 @@ private struct OrbitSpinner: View {
 // MARK: - Quick Suggestion Cards (Airy & De-cluttered)
 
 private struct SuggestionRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
 
     private var chips: [(String, String, String, String)] {
@@ -844,66 +822,70 @@ private struct SuggestionRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            ForEach(chips, id: \.1) { icon, label, sub, ask in
-                SuggestionChip(icon: icon, label: label, sub: sub) {
-                    model.ask(ask)
+        HStack(spacing: 8) {
+            ForEach(Array(chips.enumerated()), id: \.element.1) { index, chip in
+                Button { model.ask(chip.3) } label: {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            cardIcon(chip.0)
+                            cardText(chip.1, subtitle: chip.2).fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            cardIcon(chip.0)
+                            cardText(chip.1, subtitle: chip.2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
                 }
+                .buttonStyle(ActionCardStyle())
+                .focusable(false)
+                .offset(y: model.isPresented || reduceMotion ? 0 : 6)
+                .opacity(model.isPresented ? 1 : 0)
+                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)
+                    .delay(Double(index) * 0.03), value: model.isPresented)
             }
         }
-        .padding(.top, 2)
+    }
+
+    private func cardIcon(_ icon: String) -> some View {
+        Image(systemName: icon)
+            .font(sf(10.5, .medium))
+            .foregroundStyle(.white.opacity(0.72))
+            .frame(width: 22, height: 22)
+            .background(.white.opacity(0.06), in: Circle())
+    }
+
+    private func cardText(_ label: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(sfr(13)).foregroundStyle(.white.opacity(0.92))
+            Text(subtitle).font(sf(10)).foregroundStyle(.white.opacity(0.58))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
-private struct SuggestionChip: View {
-    let icon: String
-    let label: String
-    let sub: String
-    let action: () -> Void
+private struct ActionCardStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(hovered ? 0.12 : 0.05))
-                        .frame(width: 28, height: 28)
-                    Image(systemName: icon)
-                        .font(sf(10.5, .regular))
-                        .foregroundStyle(.white.opacity(hovered ? 0.95 : 0.72))
-                }
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(label)
-                        .font(sfr(13, .regular))
-                        .tracking(0.25)
-                        .foregroundStyle(.white.opacity(0.92))
-
-                    Text(sub)
-                        .font(sf(10.5, .light))
-                        .tracking(0.35)
-                        .foregroundStyle(.white.opacity(0.42))
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 11)
-            .liquidGlass(corner: 16, stroke: hovered ? 0.26 : 0.12, lit: hovered)
-            .liquidWobble(corner: 16, amount: 0.7)
-            .scaleEffect(hovered ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: hovered)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .onHover { hovered = $0 }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.white.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.12 : 0.06)),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (hovered ? 1.02 : 1)))
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovered)
+            .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+            .onHover { hovered = $0 }
     }
 }
 
 // MARK: - Exchange & Result Card
 
 private struct ResultCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @ObservedObject var model: Model
     var pictureHeight: CGFloat = 0
 
@@ -986,13 +968,21 @@ private struct ResultCard: View {
                         .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    if model.replyText.hasPrefix("WhatsApp access needs macOS Accessibility permission.") {
+                        Button("Open Accessibility Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                openURL(url)
+                            }
+                        }
+                        .font(sf(11, .medium))
+                    }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlass(corner: 16, stroke: 0.18, lit: model.waiting || model.state == .speaking)
-            .liquidWobble(corner: 16, amount: 0.55)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 }
@@ -1024,7 +1014,7 @@ private struct RemotePlate: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: h)
-            .liquidGlass(corner: 18, stroke: 0.18)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
 
             if !caption.isEmpty {
                 Text(caption)
@@ -1082,51 +1072,37 @@ private struct Hint: View {
     var timerOn: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 4.5) {
-                Text("Hold")
-                KeyCap("⌥")
-                KeyCap("Space")
-                Text("to talk")
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 13) {
+                talk
+                open
+                screen
+                dismiss
             }
-
-            DotSeparator()
-
-            HStack(spacing: 4.5) {
-                KeyCap("⌘")
-                KeyCap("⇧")
-                Text("open")
-            }
-
-            DotSeparator()
-
-            HStack(spacing: 4.5) {
-                KeyCap("⌥")
-                KeyCap("⇧")
-                Text("screen")
-            }
-
-            DotSeparator()
-
-            HStack(spacing: 4.5) {
-                KeyCap("Esc")
-                Text(timerOn ? "hide · timer live" : "dismiss")
+            VStack(spacing: 6) {
+                HStack(spacing: 13) { talk; open }
+                HStack(spacing: 13) { screen; dismiss }
             }
         }
         .font(sf(11, .light))
-        .tracking(0.35)
-        .foregroundStyle(.white.opacity(0.38))
+        .foregroundStyle(.white.opacity(0.45))
         .frame(maxWidth: .infinity)
-        .padding(.top, 4)
     }
-}
 
-private struct DotSeparator: View {
-    var body: some View {
-        Circle()
-            .fill(Color.white.opacity(0.14))
-            .frame(width: 2.5, height: 2.5)
-            .padding(.horizontal, 4)
+    private var talk: some View {
+        HStack(alignment: .center, spacing: 4) { Text("Hold"); KeyCap("⌥"); KeyCap("Space"); Text("to talk") }
+    }
+
+    private var open: some View {
+        HStack(alignment: .center, spacing: 4) { KeyCap("⌘"); KeyCap("⇧"); Text("open") }
+    }
+
+    private var screen: some View {
+        HStack(alignment: .center, spacing: 4) { KeyCap("⌥"); KeyCap("⇧"); Text("screen") }
+    }
+
+    private var dismiss: some View {
+        HStack(alignment: .center, spacing: 4) { KeyCap("Esc"); Text(timerOn ? "hide, timer live" : "dismiss") }
     }
 }
 
@@ -1136,80 +1112,12 @@ private struct KeyCap: View {
 
     var body: some View {
         Text(label)
-            .font(sfr(10, .regular))
-            .tracking(0.3)
-            .foregroundStyle(.white.opacity(0.72))
-            .padding(.horizontal, 6.5)
+            .font(sfr(10))
+            .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65)
-                }
-            )
-            .liquidWobble(corner: 5.5, amount: 0.4)
+            .background(Color.white.opacity(0.08), in: Capsule())
     }
 }
-
-// MARK: - Tactile Liquid Hover Physics
-
-private struct LiquidWobbleModifier: ViewModifier {
-    var corner: CGFloat
-    var amount: CGFloat
-    @State private var shift = CGSize.zero
-    @State private var tilt = 0.0
-    @State private var last: CGPoint?
-    @State private var moveID = 0
-
-    func body(content: Content) -> some View {
-        content
-            .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .rotationEffect(.degrees(tilt))
-            .offset(shift)
-            .animation(.spring(response: 0.32, dampingFraction: 0.58), value: shift)
-            .animation(.spring(response: 0.32, dampingFraction: 0.66), value: tilt)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point):
-                    guard let prev = last else {
-                        last = point
-                        return
-                    }
-                    let dx = point.x - prev.x
-                    let dy = point.y - prev.y
-                    last = point
-                    guard hypot(dx, dy) > 1.6 else { return }
-                    moveID += 1
-                    let id = moveID
-                    shift = CGSize(
-                        width: max(-3.0, min(3.0, dx * 0.40)) * amount,
-                        height: max(-2.2, min(2.2, dy * 0.32)) * amount
-                    )
-                    tilt = max(-0.75, min(0.75, dx * 0.075)) * amount
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                        guard moveID == id else { return }
-                        shift = .zero
-                        tilt = 0
-                    }
-                case .ended:
-                    last = nil
-                    moveID += 1
-                    shift = .zero
-                    tilt = 0
-                }
-            }
-    }
-}
-
-extension View {
-    func liquidWobble(corner: CGFloat, amount: CGFloat = 1) -> some View {
-        modifier(LiquidWobbleModifier(corner: corner, amount: amount))
-    }
-}
-
-// MARK: - Multi-Layer Specular Glass & Brushed Metal Rim
 
 extension View {
     @ViewBuilder

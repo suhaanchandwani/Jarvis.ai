@@ -22,6 +22,7 @@ final class OverlayController {
     private let panel: OverlayPanel
     private var previousApp: NSRunningApplication?
     private var autoHide: DispatchWorkItem?
+    private var finishDismissal: DispatchWorkItem?
 
     init(model: Model) {
         self.model = model
@@ -61,11 +62,13 @@ final class OverlayController {
 
     }
 
-    var isVisible: Bool { panel.isVisible && panel.alphaValue > 0.01 }
+    var isVisible: Bool { model.isPresented }
     var isKey: Bool { panel.isKeyWindow }
 
     func show(focus: Bool) {
         cancelAutoHide()
+        finishDismissal?.cancel()
+        finishDismissal = nil
         if let screen = NSScreen.main {
             if panel.frame != screen.frame {
                 panel.setFrame(screen.frame, display: false)
@@ -88,12 +91,8 @@ final class OverlayController {
         if !wasVisible {
             model.reset()
             HudAudio.shared.play(.open)
-            panel.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.2
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
+            panel.alphaValue = 1
+            model.isPresented = true
         }
         model.send?(["type": "sync"])
         if focus { onKeyChange?(true) }
@@ -116,15 +115,14 @@ final class OverlayController {
         guard isVisible else { return }
         let prev = previousApp
         previousApp = nil
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            guard let self else { return }
+        model.isPresented = false
+        let dismissal = DispatchWorkItem { [weak self] in
+            guard let self, !self.model.isPresented else { return }
             self.panel.orderOut(nil)
             self.model.reset()
-        })
+        }
+        finishDismissal = dismissal
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: dismissal)
         if NSApp.isActive, let prev { prev.activate() }
         onKeyChange?(false)
     }

@@ -634,12 +634,6 @@ def _scrape_thread(contact: str) -> str:
     return _tag_thread(contact, text)
 
 
-_AX_RUNDOWN = (
-    "I can't read your WhatsApp chats yet. In System Settings, Privacy and Security, "
-    "Accessibility, enable Jarvis from Applications, then reopen Jarvis."
-)
-
-
 def _scrape_chats() -> str:
     from . import keys
     if not keys.ax_trusted():
@@ -724,11 +718,15 @@ def _summarize(contact: str) -> str:
     else:
         visible = _scrape_thread(contact) or _visible_texts(70) or _scrape_chats()
     if visible == "NO_ACCESS":
-        return _AX_RUNDOWN
+        # An authorised native helper can read incoming previews when
+        # System Events has a different macOS permission identity.
+        if rundown and keys.ax_trusted():
+            return briefing()
+        return _AX_HELP
     if not visible:
         return (
             "WhatsApp is open, but I still can't read the chat text. "
-            "Leave the chat list on screen, and allow Accessibility for Terminal and Python."
+            "Open the Chats tab in WhatsApp and try again."
         )
     return _llm_summary(contact or "your chats", visible, rundown=rundown)
 

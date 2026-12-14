@@ -9,6 +9,7 @@ enum JState: String {
 final class Model: ObservableObject {
     static let spring = Animation.spring(response: 0.48, dampingFraction: 0.86)
 
+    @Published var isPresented = false
     @Published var state: JState = .idle
     @Published var micDevice = ""
     @Published var micDevices: [String] = []
