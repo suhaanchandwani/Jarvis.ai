@@ -155,15 +155,15 @@ struct OverlayView: View {
     var body: some View {
         GeometryReader { geo in
             let showing = !model.imageURL.isEmpty
-            let islandW = min(showing ? 1080 : 540, geo.size.width * 0.88)
+            let islandW = min(showing ? 1080 : 590, geo.size.width * 0.88)
             let pictureH = showing ? min(640, max(360, geo.size.height * 0.62)) : 0
 
             ZStack {
                 // Subtle vignette backdrop
                 RadialGradient(
                     colors: [
-                        Color.black.opacity(0.14),
-                        Color.black.opacity(0.34)
+                        Color.black.opacity(0.06),
+                        Color.black.opacity(0.18)
                     ],
                     center: .center,
                     startRadius: 80,
@@ -173,20 +173,19 @@ struct OverlayView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { onDismiss() }
 
-                if model.fx == "glitter" {
+                if model.fx == "glitter" && !reduceMotion {
                     QuietSparkle()
                         .allowsHitTesting(false)
                 }
 
                 Island(model: model, focused: $focused, pictureHeight: pictureH)
                     .frame(width: islandW)
-                    .scaleEffect(model.isPresented || reduceMotion ? 1 : 0.94)
-                    .offset(y: model.isPresented || reduceMotion ? 0 : -8)
-                    .blur(radius: model.isPresented || reduceMotion ? 0 : 3)
+                    .scaleEffect(model.isPresented || reduceMotion ? 1 : 0.945, anchor: .top)
+                    .offset(y: model.isPresented || reduceMotion ? 0 : -12)
                     .animation(reduceMotion ? .easeOut(duration: 0.15) :
-                               .spring(response: 0.32, dampingFraction: 0.82), value: model.isPresented)
+                               .spring(response: 0.40, dampingFraction: 0.83), value: model.isPresented)
                     .rotation3DEffect(
-                        .degrees(model.fx == "roll" ? 360 : 0),
+                        .degrees(model.fx == "roll" && !reduceMotion ? 360 : 0),
                         axis: (x: 1, y: 0.12, z: 0)
                     )
                     .animation(.easeInOut(duration: 0.8), value: model.fx == "roll")
@@ -194,7 +193,7 @@ struct OverlayView: View {
             }
             .opacity(model.isPresented ? 1 : 0)
             .allowsHitTesting(model.isPresented)
-            .animation(.easeOut(duration: 0.18), value: model.isPresented)
+            .animation(.easeOut(duration: 0.24), value: model.isPresented)
         }
         .onExitCommand(perform: onDismiss)
         .onChange(of: model.focusRequest) { _, _ in
@@ -231,44 +230,78 @@ private struct Island: View {
     var pictureHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 17) {
             Header(model: model)
-
             InputPill(model: model, focused: focused)
 
-            if model.hasExchange {
-                ResultCard(model: model, pictureHeight: pictureHeight)
-                    .clipped()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-            } else {
-                SuggestionRow(model: model)
-                    .transition(.opacity)
+            ZStack(alignment: .topLeading) {
+                if model.hasExchange {
+                    ResultCard(model: model, pictureHeight: pictureHeight)
+                        .transition(reduceMotion ? .opacity :
+                            .opacity.combined(with: .offset(y: -8)).combined(with: .scale(scale: 0.985, anchor: .top)))
+                } else {
+                    SuggestionRow(model: model)
+                        .transition(.opacity)
+                }
             }
+            .clipped()
 
             Hint(timerOn: model.timerLive)
+                .padding(.top, 1)
         }
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.ultraThinMaterial)
+        .padding(.horizontal, 22)
+        .padding(.top, 20)
+        .padding(.bottom, 17)
+        .background { IslandGlass(state: model.state) }
+        .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.hasExchange)
+        .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.replyText)
+        .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.timerLive)
+    }
+}
+
+private struct IslandGlass: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let state: JState
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 34, style: .continuous) }
+    private var ink: Color { Color(red: 0.12, green: 0.15, blue: 0.21) }
+    private var accent: Color {
+        state == .listening ? Color(red: 0.45, green: 0.69, blue: 1) : Color(red: 0.64, green: 0.58, blue: 0.95)
+    }
+
+    var body: some View {
+        material
+            .overlay {
+                shape.fill(
+                    LinearGradient(colors: [accent.opacity(state == .idle ? 0.06 : 0.13),
+                                             .clear, .black.opacity(0.16)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.40), value: state)
+            .shadow(color: .black.opacity(0.34), radius: 34, y: 18)
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var material: some View {
+        if reduceTransparency {
+            shape.fill(ink)
+        } else if #available(macOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular.tint(ink.opacity(0.38)), in: shape)
+                .overlay { shape.fill(ink.opacity(0.34)) }
+        } else {
+            shape.fill(.regularMaterial)
+                .overlay { shape.fill(ink.opacity(0.44)) }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(Color.black.opacity(0.62))
+                    shape.strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.23), .white.opacity(0.05)],
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75
+                    )
                 }
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.05)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.5
-                )
-                .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
-        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.hasExchange)
-        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.replyText)
-        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86), value: model.timerLive)
     }
 }
 
@@ -288,70 +321,55 @@ private struct Header: View {
 
     private var statusColor: Color {
         switch model.state {
-        case .idle: return .green
-        case .listening: return .cyan
-        case .thinking, .transcribing: return .orange
+        case .idle: return Color(red: 0.62, green: 0.86, blue: 0.74)
+        case .listening: return Color(red: 0.55, green: 0.76, blue: 1)
+        case .thinking, .transcribing: return Color(red: 0.79, green: 0.70, blue: 1)
         case .speaking: return Metal.platinum
         }
     }
 
     var body: some View {
-        HStack(spacing: 13) {
-            Logo(size: 36, lineWidth: 0.6, state: model.state, level: model.level)
-                .onTapGesture { model.tapLogo() }
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text("Jarvis")
-                        .font(jarvisWord(22))
-                        .tracking(2.4)
-                        .foregroundStyle(Metal.titleGradient)
-                        .shadow(color: .white.opacity(0.12), radius: 8, y: 1)
-
-                    // Precision Condensed HUD Status Pill
-                    HStack(spacing: 5) {
-                        TimelineView(.animation(minimumInterval: 1 / 30,
-                                                 paused: reduceMotion || !model.waiting)) { timeline in
-                            let pulse = reduceMotion || !model.waiting ? 1 :
-                                1.125 + 0.125 * sin(timeline.date.timeIntervalSinceReferenceDate * 5)
-                            Circle().fill(statusColor)
-                                .frame(width: 4.5, height: 4.5)
-                                .scaleEffect(pulse)
-                        }
-                        .frame(width: 6, height: 6)
-
-                        Text(caption)
-                            .font(sfc(10, .semibold))
-                            .tracking(1.9)
-                            .textCase(.uppercase)
-                            .foregroundStyle(.white.opacity(model.state == .idle ? 0.52 : 0.88))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.state)
-                }
-
-                Text("LOCAL NEURAL CORE")
-                    .font(sfc(8.5, .medium))
-                    .tracking(2.4)
-                    .foregroundStyle(.white.opacity(0.26))
+        HStack(spacing: 12) {
+            Button { model.tapLogo() } label: {
+                Logo(size: 34, lineWidth: 0.6, state: model.state, level: model.level)
+                    .frame(width: 38, height: 38)
             }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .accessibilityLabel("Jarvis logo")
 
-            Spacer(minLength: 8)
+            Text("Jarvis")
+                .font(jarvisWord(24, .light))
+                .tracking(0.45)
+                .foregroundStyle(.white.opacity(0.96))
+                .fixedSize()
+
+            Spacer(minLength: 10)
 
             TimerBadge(model: model)
-            LiveClock()
 
-            if model.state == .listening || model.state == .speaking {
-                Bars(
-                    level: model.state == .listening ? model.level : 0.48,
-                    mode: model.state == .listening ? .mic : .speaker
-                )
-                .frame(width: 56, height: 26)
-            } else if model.waiting {
-                OrbitSpinner()
+            HStack(spacing: 6) {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !model.waiting)) { timeline in
+                    let pulse = reduceMotion || !model.waiting ? 1 :
+                        1.13 + 0.13 * sin(timeline.date.timeIntervalSinceReferenceDate * 5)
+                    Circle().fill(statusColor)
+                        .frame(width: 5, height: 5)
+                        .scaleEffect(pulse)
+                }
+                .frame(width: 7, height: 7)
+
+                Text(caption)
+                    .font(sf(11, .medium))
+                    .contentTransition(.opacity)
             }
+            .foregroundStyle(.white.opacity(0.83))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.white.opacity(0.09), in: Capsule())
+            .fixedSize()
+            .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: model.state)
+
+            LiveClock()
         }
     }
 }
@@ -529,12 +547,6 @@ private struct Logo: View {
             let glow = state == .listening ? 0.22 + level * 0.28 : (state == .speaking ? 0.16 : 0.07)
 
             ZStack {
-                // Outer precision telemetry ring
-                Circle()
-                    .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 0.8, dash: [2, 4]))
-                    .frame(width: size + 10, height: size + 10)
-                    .rotationEffect(.degrees(t * 12))
-
                 // Machined squircle chassis
                 RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
                     .fill(
@@ -553,9 +565,9 @@ private struct Logo: View {
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.82),
-                                Metal.steel.opacity(0.55),
-                                Color.white.opacity(0.32)
+                                Color.white.opacity(0.32),
+                                Metal.steel.opacity(0.25),
+                                Color.white.opacity(0.10)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -682,7 +694,7 @@ private struct InputPill: View {
                     if listening {
                         HStack(spacing: 2.5) {
                             ForEach(Array([0.52, 1.0, 0.76, 0.42].enumerated()), id: \.offset) { _, weight in
-                                Capsule().fill(Color.cyan.opacity(0.9))
+                                Capsule().fill(Color(red: 0.67, green: 0.82, blue: 1))
                                     .frame(width: 2.5, height: 3 + 15 * min(1, max(0, model.level)) * weight)
                             }
                         }
@@ -697,7 +709,7 @@ private struct InputPill: View {
                     }
                 }
                 .frame(width: 34, height: 34)
-                .background(listening ? Color.cyan.opacity(0.14) : .white.opacity(0.07), in: Circle())
+                .background(listening ? Color(red: 0.30, green: 0.47, blue: 0.71).opacity(0.55) : .white.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
             .focusable(false)
@@ -705,16 +717,17 @@ private struct InputPill: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 8)
-        .frame(height: 50)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(height: 54)
+        .background(.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(listening ? Color.cyan.opacity(0.62) : .white.opacity(focused.wrappedValue ? 0.23 : 0.11),
-                              lineWidth: listening ? 1 : 0.5)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(listening ? Color(red: 0.54, green: 0.73, blue: 1).opacity(0.58) :
+                                .white.opacity(focused.wrappedValue ? 0.25 : 0.10),
+                              lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
-        .shadow(color: listening ? .cyan.opacity(0.16) : .clear, radius: 10)
-        .animation(.easeInOut(duration: 0.18), value: model.state)
+        .shadow(color: listening ? .blue.opacity(0.12) : .clear, radius: 10)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: model.state)
         .animation(.easeOut(duration: 0.16), value: model.input.isEmpty)
     }
 }
@@ -735,53 +748,24 @@ private struct PromptPlaceholder: View {
                 Text("anything…")
                     .font(sfd(16.5, .regular))
             }
-            .foregroundStyle(.white.opacity(0.36))
+            .foregroundStyle(.white.opacity(0.54))
         } else {
             Text(fallback)
                 .font(sfd(16.5, .regular))
                 .tracking(-0.1)
-                .foregroundStyle(.white.opacity(0.40))
+                .foregroundStyle(.white.opacity(0.63))
         }
     }
 }
 
 // MARK: - Acoustic & Thinking Indicators
 
-private struct Bars: View {
-    enum Mode { case mic, speaker }
-    let level: Double
-    let mode: Mode
-    private let count = 7
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.4) {
-                ForEach(0..<count, id: \.self) { i in
-                    let phase = 0.5 + 0.5 * sin(t * (mode == .mic ? 8.5 : 6.2) + Double(i) * 1.45)
-                    let centre = 1.0 - abs(Double(i) - Double(count - 1) / 2.0) / Double(count)
-                    let h = 3.5 + (3.2 + level * 16.5) * (0.28 + 0.72 * phase) * (0.50 + 0.50 * centre)
-
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [.white.opacity(0.95), Metal.silver.opacity(0.65)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(width: 2.5, height: h)
-                }
-            }
-            .frame(height: 22)
-        }
-    }
-}
-
 private struct OrbitSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tl in
+            let t = reduceMotion ? 0 : tl.date.timeIntervalSinceReferenceDate
             ZStack {
                 Circle()
                     .stroke(Color.white.opacity(0.12), lineWidth: 1)
@@ -826,7 +810,7 @@ private struct SuggestionRow: View {
             ForEach(Array(chips.enumerated()), id: \.element.1) { index, chip in
                 Button { model.ask(chip.3) } label: {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 9) {
                             cardIcon(chip.0)
                             cardText(chip.1, subtitle: chip.2).fixedSize(horizontal: true, vertical: false)
                         }
@@ -835,9 +819,9 @@ private struct SuggestionRow: View {
                             cardText(chip.1, subtitle: chip.2)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 33, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
                 }
                 .buttonStyle(ActionCardStyle())
                 .focusable(false)
@@ -851,15 +835,14 @@ private struct SuggestionRow: View {
 
     private func cardIcon(_ icon: String) -> some View {
         Image(systemName: icon)
-            .font(sf(10.5, .medium))
-            .foregroundStyle(.white.opacity(0.72))
-            .frame(width: 22, height: 22)
-            .background(.white.opacity(0.06), in: Circle())
+            .font(sf(13, .medium))
+            .foregroundStyle(.white.opacity(0.77))
+            .frame(width: 19, height: 22)
     }
 
     private func cardText(_ label: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(sfr(13)).foregroundStyle(.white.opacity(0.92))
+            Text(label).font(sf(12.5, .semibold)).foregroundStyle(.white.opacity(0.95))
             Text(subtitle).font(sf(10)).foregroundStyle(.white.opacity(0.58))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -872,9 +855,10 @@ private struct ActionCardStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(Color.white.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.12 : 0.06)),
+            .background(Color.white.opacity(configuration.isPressed ? 0.17 : (hovered ? 0.13 : 0.075)),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (hovered ? 1.02 : 1)))
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : 1))
+            .offset(y: !reduceMotion && hovered && !configuration.isPressed ? -2 : 0)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovered)
             .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
             .onHover { hovered = $0 }
@@ -934,19 +918,6 @@ private struct ResultCard: View {
 
             // Main Assistant Response Plate
             VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 6) {
-                    Text("Jarvis")
-                        .font(jarvisWord(10.5, .semibold))
-                        .tracking(2.4)
-                        .textCase(.uppercase)
-                        .foregroundStyle(Metal.silver.opacity(0.62))
-
-                    Text("· RESPONSE")
-                        .font(sfc(9.5, .semibold))
-                        .tracking(1.8)
-                        .foregroundStyle(.white.opacity(0.25))
-                }
-
                 if model.replyText.isEmpty {
                     WaitStage()
                 } else if !model.recapRows.isEmpty {
@@ -982,7 +953,7 @@ private struct ResultCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 17))
         }
     }
 }
@@ -1038,30 +1009,15 @@ private struct RemotePlate: View {
 }
 
 private struct WaitStage: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            let sweep = (sin(t * 1.8) + 1) / 2
-            let pulse = 0.75 + 0.25 * (0.5 + 0.5 * sin(t * 2.4))
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-            HStack(spacing: 8) {
-                Text("Thinking…")
-                    .font(sfd(15.5, .medium))
-                    .tracking(-0.1)
-                    .foregroundStyle(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white.opacity(0.30), location: 0),
-                                .init(color: .white.opacity(0.96), location: sweep),
-                                .init(color: .white.opacity(0.30), location: 1)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .opacity(pulse)
-            }
-            .padding(.vertical, 2)
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Text("Thinking…")
+                .font(sf(15, .medium))
+                .foregroundStyle(.white.opacity(reduceMotion ? 0.7 : 0.65 + 0.15 * sin(t * 2.8)))
+                .padding(.vertical, 2)
         }
     }
 }
@@ -1085,7 +1041,7 @@ private struct Hint: View {
             }
         }
         .font(sf(11, .light))
-        .foregroundStyle(.white.opacity(0.45))
+        .foregroundStyle(.white.opacity(0.50))
         .frame(maxWidth: .infinity)
     }
 
