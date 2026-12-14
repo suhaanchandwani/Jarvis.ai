@@ -1,5 +1,6 @@
+import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from jarvis import auto_reply, intent
 
@@ -17,15 +18,23 @@ class FriendDMTests(unittest.TestCase):
 
     def test_spoken_delegation_homophones_route_from_whisper(self):
         import numpy as np
-        from jarvis import stt
-        clip = np.full(16000, 1800, dtype=np.int16)
-        for raw in ("Hey Jarvis, deal with my chants.", "Can you please deal with my cats?",
-                    "Deal with my chats.", "Dealwith my unread WhatsApp chats, please."):
-            with self.subTest(raw=raw), patch.object(stt, "_transcribe", return_value={"text": raw}):
-                heard = stt.transcribe(clip, followup=True)
-                self.assertEqual(heard, "Deal with my chats.")
-                self.assertEqual(intent.parse(heard), ("_deal_with_chats", {}))
-                self.assertEqual(stt.transcribe(clip, reply=True), raw)
+        with patch.dict(sys.modules, {
+            "mlx_whisper": Mock(),
+            "huggingface_hub": Mock(),
+            "huggingface_hub.errors": Mock(),
+        }):
+            import importlib
+
+            stt = importlib.import_module("jarvis.stt")
+            clip = np.full(16000, 1800, dtype=np.int16)
+            for raw in ("Hey Jarvis, deal with my chants.", "Can you please deal with my cats?",
+                        "Deal with my chats.", "Dealwith my unread WhatsApp chats, please."):
+                with self.subTest(raw=raw), patch.object(stt, "_model_path", return_value="mock-model"), \
+                     patch.object(stt, "_transcribe", return_value={"text": raw}):
+                    heard = stt.transcribe(clip, followup=True)
+                    self.assertEqual(heard, "Deal with my chats.")
+                    self.assertEqual(intent.parse(heard), ("_deal_with_chats", {}))
+                    self.assertEqual(stt.transcribe(clip, reply=True), raw)
 
     def test_cat_language_outside_spoken_command_stays_literal(self):
         from jarvis import vocab

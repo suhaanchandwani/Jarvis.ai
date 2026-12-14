@@ -22,7 +22,7 @@ jobs:
       - name: Set up regression test dependencies
         run: |
           python3 -m venv venv
-          venv/bin/python -m pip install requests psutil
+          venv/bin/python -m pip install requests psutil numpy
       - name: Run regression and native build checks
         run: bash scripts/check-release.sh
 
@@ -51,8 +51,8 @@ jobs:
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false) | .name' |
             sed -nE 's/^Jarvis Mark ([1-9][0-9]{0,8})$/\1/p' | sort -n | tail -1)
-          if [[ -n $previous ]] && (( mark != previous + 1 )); then
-            echo "MARK must be incremented from $previous to $((previous + 1))." >&2
+          if [[ -n $previous ]] && (( mark <= previous )); then
+            echo "MARK must be newer than the most recently published Mark ($previous)." >&2
             exit 1
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jarvis Mark $mark" --generate-notes
