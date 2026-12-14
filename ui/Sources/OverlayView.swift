@@ -241,6 +241,9 @@ private struct FocusReveal: ViewModifier {
 private struct Island: View {
     @Namespace private var surfaces
     @State private var sourceCard: String?
+    @State private var pointer: UnitPoint = .topLeading
+    @State private var isHovered = false
+    @State private var panelSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var focused: FocusState<Bool>.Binding
@@ -274,7 +277,29 @@ private struct Island: View {
         .padding(.horizontal, 22)
         .padding(.top, 20)
         .padding(.bottom, 17)
-        .background { IslandGlass(state: model.state) }
+        .background {
+            IslandGlass(state: model.state, pointer: pointer, isHovered: isHovered)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
+        .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let point):
+                guard !reduceMotion, panelSize.width > 0, panelSize.height > 0 else { return }
+                // Follow the pointer in the contour without moving the panel or its hit targets.
+                pointer = UnitPoint(x: min(1, max(0, point.x / panelSize.width)),
+                                    y: min(1, max(0, point.y / panelSize.height)))
+                isHovered = true
+            case .ended:
+                isHovered = false
+            }
+        }
+        .onChange(of: model.isPresented) { _, presented in
+            if !presented { isHovered = false }
+        }
+        .onChange(of: reduceMotion) { _, enabled in
+            if enabled { isHovered = false }
+        }
         .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.hasExchange)
         .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.replyText)
         .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86), value: model.timerLive)
@@ -285,6 +310,8 @@ private struct IslandGlass: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let state: JState
+    let pointer: UnitPoint
+    let isHovered: Bool
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 34, style: .continuous) }
     var body: some View {
@@ -301,8 +328,9 @@ private struct IslandGlass: View {
             }
             .overlay {
                 if !reduceTransparency {
-                    TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion || state == .idle)) { timeline in
-                        let drift = reduceMotion || state == .idle ? 0 :
+                    TimelineView(.animation(minimumInterval: 1 / 24,
+                                            paused: reduceMotion || isHovered || state == .idle)) { timeline in
+                        let drift = reduceMotion || isHovered || state == .idle ? 0 :
                             0.26 * sin(timeline.date.timeIntervalSinceReferenceDate * 1.4)
                         shape.inset(by: 2.5).strokeBorder(
                             AngularGradient(colors: [.clear, .white.opacity(0.26), .clear,
@@ -311,8 +339,18 @@ private struct IslandGlass: View {
                             lineWidth: 0.75
                         )
                     }
+                    .opacity(isHovered ? 0.35 : 1)
+                    shape.inset(by: 2.5)
+                        .strokeBorder(
+                            RadialGradient(colors: [.white.opacity(0.54), .white.opacity(0.18), .clear],
+                                           center: pointer, startRadius: 0, endRadius: 185),
+                            lineWidth: 1
+                        )
+                        .opacity(isHovered && !reduceMotion ? 1 : 0)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: pointer)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: isHovered)
             .shadow(color: .black.opacity(0.34), radius: 34, y: 18)
             .allowsHitTesting(false)
     }
@@ -625,7 +663,7 @@ private struct Logo: View {
                         )
                     )
                     .frame(width: size * 0.20, height: size * 0.20)
-                    .scaleEffect(state == .listening ? 1 + level * 0.48 : (busy ? 1 + 0.10 * sin(t * 3.4) : 1))
+                    .scaleEffect(reduceMotion ? 1 : (state == .listening ? 1 + level * 0.48 : (busy ? 1 + 0.10 * sin(t * 3.4) : 1)))
                     .shadow(color: .white.opacity(0.6), radius: 4)
 
                 // Sweeping orbital arc
@@ -663,6 +701,9 @@ private struct InputPill: View {
     var focused: FocusState<Bool>.Binding
 
     private var listening: Bool { model.state == .listening }
+    private var voiceEnergy: Double {
+        listening ? min(1, max(0, (model.level - 0.08) / 0.92)) : 0
+    }
 
     private var placeholder: String {
         switch model.state {
@@ -727,13 +768,13 @@ private struct InputPill: View {
                 ZStack {
                     if listening {
                         HStack(spacing: 2.5) {
-                            ForEach(Array([0.52, 1.0, 0.76, 0.42].enumerated()), id: \.offset) { _, weight in
-                                Capsule().fill(Color(red: 0.67, green: 0.82, blue: 1))
-                                    .frame(width: 2.5, height: 3 + 15 * min(1, max(0, model.level)) * weight)
+                            ForEach(Array([0.45, 0.78, 1.0, 0.65, 0.37].enumerated()), id: \.offset) { _, weight in
+                                Capsule()
+                                    .fill(.white.opacity(0.9))
+                                    .frame(width: 2, height: 4 + 16 * voiceEnergy * weight)
                             }
                         }
-                        .animation(reduceMotion ? nil : .interactiveSpring(response: 0.15, dampingFraction: 0.7),
-                                   value: model.level)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.15), value: voiceEnergy)
                         .transition(.opacity)
                     } else {
                         Image(systemName: "mic.fill")
@@ -743,7 +784,7 @@ private struct InputPill: View {
                     }
                 }
                 .frame(width: 34, height: 34)
-                .background(listening ? Color(red: 0.30, green: 0.47, blue: 0.71).opacity(0.55) : .white.opacity(0.10), in: Circle())
+                .background(.white.opacity(listening ? 0.16 : 0.10), in: Circle())
             }
             .buttonStyle(.plain)
             .focusable(false)
@@ -755,12 +796,13 @@ private struct InputPill: View {
         .background(.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(listening ? Color(red: 0.54, green: 0.73, blue: 1).opacity(0.58) :
+                .strokeBorder(listening ? .white.opacity(0.32 + voiceEnergy * 0.34) :
                                 .white.opacity(focused.wrappedValue ? 0.25 : 0.10),
                               lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
-        .shadow(color: listening ? .blue.opacity(0.12) : .clear, radius: 10)
+        .shadow(color: .white.opacity(voiceEnergy * 0.12), radius: 9)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: voiceEnergy)
         .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: model.state)
         .animation(.easeOut(duration: 0.16), value: model.input.isEmpty)
     }
@@ -901,15 +943,15 @@ private struct ActionCardStyle: ButtonStyle {
         configuration.label
             .background {
                 let tile = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.17 : (hovered ? 0.13 : 0.075)))
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.12 : 0.075)))
                 if reduceMotion {
                     tile
                 } else {
                     tile.matchedGeometryEffect(id: command, in: surfaces)
                 }
             }
-            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : 1))
-            .offset(y: !reduceMotion && hovered && !configuration.isPressed ? -2 : 0)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.98 : 1))
+            .offset(y: !reduceMotion && hovered && !configuration.isPressed ? -1 : 0)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovered)
             .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
             .onHover { hovered = $0 }
