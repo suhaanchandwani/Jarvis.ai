@@ -287,55 +287,43 @@ private struct IslandGlass: View {
     let state: JState
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 34, style: .continuous) }
-    private var ink: Color { Color(red: 0.12, green: 0.15, blue: 0.21) }
-    private var accent: Color {
-        state == .listening ? Color(red: 0.45, green: 0.69, blue: 1) : Color(red: 0.64, green: 0.58, blue: 0.95)
-    }
-
     var body: some View {
         material
             .overlay {
-                shape.fill(
-                    LinearGradient(colors: [accent.opacity(state == .idle ? 0.06 : 0.13),
-                                             .clear, .black.opacity(0.10)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                shape.strokeBorder(
+                    LinearGradient(stops: [
+                        .init(color: .white.opacity(0.46), location: 0),
+                        .init(color: .white.opacity(0.16), location: 0.40),
+                        .init(color: .black.opacity(0.26), location: 1)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1
                 )
             }
             .overlay {
                 if !reduceTransparency {
                     TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion || state == .idle)) { timeline in
-                        let drift = reduceMotion || state == .idle ? 0 : 0.28 * sin(timeline.date.timeIntervalSinceReferenceDate * 1.4)
-                        shape.strokeBorder(
-                            AngularGradient(colors: [.clear, .white.opacity(0.28), .clear, .clear,
-                                                     .white.opacity(0.12), .clear],
+                        let drift = reduceMotion || state == .idle ? 0 :
+                            0.26 * sin(timeline.date.timeIntervalSinceReferenceDate * 1.4)
+                        shape.inset(by: 2.5).strokeBorder(
+                            AngularGradient(colors: [.clear, .white.opacity(0.26), .clear,
+                                                     .clear, .white.opacity(0.15), .clear],
                                             center: .center, angle: .radians(drift - 1.35)),
-                            lineWidth: 0.85
+                            lineWidth: 0.75
                         )
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.40), value: state)
             .shadow(color: .black.opacity(0.34), radius: 34, y: 18)
             .allowsHitTesting(false)
     }
 
     @ViewBuilder private var material: some View {
         if reduceTransparency {
-            shape.fill(ink)
+            shape.fill(Color(white: 0.12))
         } else if #available(macOS 26.0, *) {
-            Color.clear
-                .glassEffect(.clear.tint(ink.opacity(0.20)), in: shape)
-                .overlay { shape.fill(ink.opacity(0.29)) }
+            Color.clear.glassEffect(.regular, in: shape)
         } else {
-            shape.fill(.thinMaterial)
-                .overlay { shape.fill(ink.opacity(0.34)) }
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(colors: [.white.opacity(0.23), .white.opacity(0.05)],
-                                       startPoint: .top, endPoint: .bottom),
-                        lineWidth: 0.75
-                    )
-                }
+            shape.fill(.regularMaterial)
         }
     }
 }
