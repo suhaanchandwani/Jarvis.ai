@@ -27,6 +27,8 @@ final class Model: ObservableObject {
     @Published var hasExchange = false
     @Published var focusRequest = 0
     @Published var timerEnds: Date?
+    @Published var timerDuration: TimeInterval = 0
+    @Published var timerFinished = false
     @Published var timerLabel = "Timer"
     @Published var fx = ""
     @Published var eggTaps = 0
@@ -50,6 +52,7 @@ final class Model: ObservableObject {
         let t = UserDefaults.standard.double(forKey: "jarvis.timerEnds")
         if t > Date().timeIntervalSince1970 {
             timerEnds = Date(timeIntervalSince1970: t)
+            timerDuration = UserDefaults.standard.double(forKey: "jarvis.timerDuration")
             timerLabel = UserDefaults.standard.string(forKey: "jarvis.timerLabel") ?? "Timer"
         }
     }
@@ -109,14 +112,17 @@ final class Model: ObservableObject {
         // Timer survives hide / Esc — do not clear timerEnds.
     }
 
-    func setTimer(ends: Date?, label: String) {
+    func setTimer(ends: Date?, label: String, duration: TimeInterval) {
+        timerDuration = duration
         timerLabel = label.isEmpty ? "Timer" : label
         timerEnds = ends
         if let ends, ends.timeIntervalSinceNow > 0 {
             UserDefaults.standard.set(ends.timeIntervalSince1970, forKey: "jarvis.timerEnds")
             UserDefaults.standard.set(timerLabel, forKey: "jarvis.timerLabel")
+            UserDefaults.standard.set(duration, forKey: "jarvis.timerDuration")
         } else {
             UserDefaults.standard.removeObject(forKey: "jarvis.timerEnds")
+            UserDefaults.standard.removeObject(forKey: "jarvis.timerDuration")
         }
     }
 

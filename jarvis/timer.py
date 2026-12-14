@@ -112,18 +112,19 @@ def remaining():
         if not live:
             return None
         it = min(live, key=lambda x: x.ends)
-        return {"seconds": max(1, int(round(it.ends - now))), "ends": it.ends, "label": it.label}
+        return {"seconds": max(1, int(round(it.ends - now))), "ends": it.ends,
+                "label": it.label, "duration": it.seconds}
 
 
 def push_state():
     snap = remaining()
     if snap:
-        _notify_ui(snap["seconds"], snap["label"], ends=snap["ends"])
+        _notify_ui(**snap)
     else:
         _notify_ui(0, "Timer", ends=0)
 
 
-def _notify_ui(seconds: int, label: str, ends: float = 0.0):
+def _notify_ui(seconds: int, label: str, ends: float = 0.0, duration: int = 0):
     if _emit is None:
         return
     try:
@@ -132,6 +133,7 @@ def _notify_ui(seconds: int, label: str, ends: float = 0.0):
             seconds=max(0, int(seconds)),
             ends=float(ends) if ends else 0.0,
             label=label or "Timer",
+            duration=duration,
         )
     except Exception:
         pass
@@ -151,7 +153,7 @@ def _fire(item: _Item):
         try:
             _emit(type="show", focus=True)
             _emit(type="user", text=label or "Timer")
-            _emit(type="reply", text="Time's up.", final=True)
+            _emit(type="reply", text="Time's up.", final=True, timer_finished=True)
             _emit(type="state", value="speaking")
         except Exception:
             pass

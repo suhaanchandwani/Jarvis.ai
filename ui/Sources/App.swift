@@ -185,7 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
                 model.hasExchange = true
             }
         case "reply":
-            withAnimation(Model.spring) { model.replyText = ev["text"] as? String ?? "" }
+            withAnimation(Model.spring) {
+                model.timerFinished = ev["timer_finished"] as? Bool ?? false
+                model.replyText = ev["text"] as? String ?? ""
+            }
         case "done":
             let source = ev["source"] as? String ?? "voice"
             if source == "voice" && !overlay.isKey {
@@ -200,7 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
                 if seconds > 0 { return Date().addingTimeInterval(seconds) }
                 return nil
             }()
-            withAnimation(Model.spring) { model.setTimer(ends: ends, label: label) }
+            let duration = ev["duration"] as? Double ?? 0
+            withAnimation(Model.spring) { model.setTimer(ends: ends, label: label, duration: duration) }
         case "focus":
             model.focusActive = ev["enabled"] as? Bool ?? false
         case "mic_status":

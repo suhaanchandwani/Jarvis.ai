@@ -162,8 +162,8 @@ struct OverlayView: View {
                 // Subtle vignette backdrop
                 RadialGradient(
                     colors: [
-                        Color.black.opacity(0.06),
-                        Color.black.opacity(0.18)
+                        Color.black.opacity(0.04),
+                        Color.black.opacity(0.12)
                     ],
                     center: .center,
                     startRadius: 80,
@@ -297,9 +297,22 @@ private struct IslandGlass: View {
             .overlay {
                 shape.fill(
                     LinearGradient(colors: [accent.opacity(state == .idle ? 0.06 : 0.13),
-                                             .clear, .black.opacity(0.16)],
+                                             .clear, .black.opacity(0.10)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
+            }
+            .overlay {
+                if !reduceTransparency {
+                    TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion || state == .idle)) { timeline in
+                        let drift = reduceMotion || state == .idle ? 0 : 0.28 * sin(timeline.date.timeIntervalSinceReferenceDate * 1.4)
+                        shape.strokeBorder(
+                            AngularGradient(colors: [.clear, .white.opacity(0.28), .clear, .clear,
+                                                     .white.opacity(0.12), .clear],
+                                            center: .center, angle: .radians(drift - 1.35)),
+                            lineWidth: 0.85
+                        )
+                    }
+                }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.40), value: state)
             .shadow(color: .black.opacity(0.34), radius: 34, y: 18)
@@ -311,11 +324,11 @@ private struct IslandGlass: View {
             shape.fill(ink)
         } else if #available(macOS 26.0, *) {
             Color.clear
-                .glassEffect(.regular.tint(ink.opacity(0.38)), in: shape)
-                .overlay { shape.fill(ink.opacity(0.34)) }
+                .glassEffect(.clear.tint(ink.opacity(0.20)), in: shape)
+                .overlay { shape.fill(ink.opacity(0.29)) }
         } else {
-            shape.fill(.regularMaterial)
-                .overlay { shape.fill(ink.opacity(0.44)) }
+            shape.fill(.thinMaterial)
+                .overlay { shape.fill(ink.opacity(0.34)) }
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(colors: [.white.opacity(0.23), .white.opacity(0.05)],
@@ -368,7 +381,10 @@ private struct Header: View {
 
             Spacer(minLength: 10)
 
-            TimerBadge(model: model)
+            if let end = model.timerEnds {
+                TimerCountdown(end: end, duration: model.timerDuration, label: model.timerLabel, compact: true)
+                    .transition(reduceMotion ? .opacity : FocusReveal.transition)
+            }
 
             HStack(spacing: 6) {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !model.waiting)) { timeline in
@@ -409,35 +425,63 @@ private struct LiveClock: View {
     }
 }
 
-private struct TimerBadge: View {
-    @ObservedObject var model: Model
+private struct TimerCountdown: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let end: Date
+    let duration: TimeInterval
+    let label: String
+    let compact: Bool
 
     var body: some View {
-        if let end = model.timerEnds, end.timeIntervalSinceNow > 0 {
-            TimelineView(.periodic(from: .now, by: 0.2)) { tl in
-                let left = max(0, end.timeIntervalSince(tl.date))
-                HStack(spacing: 5.5) {
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            let remaining = max(0, end.timeIntervalSince(timeline.date))
+            let seconds = Int(remaining.rounded(.up))
+            let progress = duration > 0 ? min(1, remaining / duration) : 0
+            let finishing = (1...10).contains(seconds)
+            HStack(spacing: compact ? 6 : 9) {
+                ZStack {
+                    if duration > 0 {
+                        Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1.2)
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(.white.opacity(finishing ? 0.95 : 0.70),
+                                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(reduceMotion ? nil : .linear(duration: 0.25), value: progress)
+                    }
                     Image(systemName: "timer")
-                        .font(sf(10, .semibold))
-                        .foregroundStyle(Metal.silver)
-                    Text(clock(left))
-                        .font(sfm(12, .semibold))
-                        .tracking(0.4)
+                        .font(sf(8, .medium))
                 }
-                .foregroundStyle(.white.opacity(0.94))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.09), in: Capsule())
-                .help("\(model.timerLabel) — keeps running if you hit Esc")
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+                if !compact {
+                    Text(label).font(sf(12, .medium)).lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                Text(clock(seconds))
+                    .font(sfm(compact ? 12 : 13, .semibold))
+                    .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                    .fixedSize()
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: seconds)
             }
+            .foregroundStyle(.white.opacity(0.94))
+            .padding(.horizontal, compact ? 9 : 10)
+            .padding(.vertical, compact ? 5 : 8)
+            .background(.white.opacity(finishing ? 0.16 : 0.09),
+                        in: RoundedRectangle(cornerRadius: compact ? 14 : 9))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: finishing)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(Text(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))))
+            .help("\(label) keeps running when you close the overlay")
         }
     }
 
-    private func clock(_ t: TimeInterval) -> String {
-        let s = Int(t.rounded(.up))
-        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
-        return String(format: "%d:%02d", m, sec)
+    private func clock(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let remainder = seconds % 60
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, remainder) :
+            String(format: "%d:%02d", minutes, remainder)
     }
 }
 
@@ -493,21 +537,7 @@ struct ActivityPopover: View {
                 .font(sfr(11)).foregroundStyle(.secondary).lineLimit(1)
                 .help(model.micMessage.isEmpty ? model.lastHeard : model.micMessage)
             if let end = model.timerEnds {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let remaining = end.timeIntervalSince(context.date)
-                    if remaining > 0 {
-                        HStack {
-                            Label(model.timerLabel, systemImage: "timer")
-                                .font(sf(12, .medium))
-                                .lineLimit(1)
-                            Spacer()
-                            Text(clock(remaining))
-                                .font(sfm(13, .semibold))
-                        }
-                        .padding(9)
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
+                TimerCountdown(end: end, duration: model.timerDuration, label: model.timerLabel, compact: false)
             }
             action("Open Jarvis", symbol: "arrow.up.right", onOpen)
             HStack(spacing: 8) {
@@ -535,12 +565,6 @@ struct ActivityPopover: View {
         .buttonStyle(.plain)
     }
 
-    private func clock(_ t: TimeInterval) -> String {
-        let s = Int(t.rounded(.up))
-        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
-        return String(format: "%d:%02d", m, sec)
-    }
 }
 
 private struct Logo: View {
@@ -974,14 +998,23 @@ private struct ResultCard: View {
                         }
                     }.frame(maxHeight: 220)
                 } else {
-                    Text(model.replyText)
-                        .font(sf(15.5, .regular))
-                        .tracking(-0.12)
-                        .foregroundStyle(.white.opacity(0.95))
-                        .lineSpacing(5)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .transition(reduceMotion ? .opacity : FocusReveal.transition)
+                    HStack(spacing: 10) {
+                        if model.timerFinished {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(sf(23, .medium))
+                                .accessibilityHidden(true)
+                                .transition(reduceMotion ? .opacity :
+                                    .scale(scale: 0.55).combined(with: .opacity))
+                        }
+                        Text(model.replyText)
+                            .font(sf(15.5, .regular))
+                            .tracking(-0.12)
+                            .foregroundStyle(.white.opacity(0.95))
+                            .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .transition(reduceMotion ? .opacity : FocusReveal.transition)
                     if model.replyText.hasPrefix("WhatsApp access needs macOS Accessibility permission.") {
                         Button("Open Accessibility Settings") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
