@@ -180,7 +180,8 @@ struct OverlayView: View {
 
                 Island(model: model, focused: $focused, pictureHeight: pictureH)
                     .frame(width: islandW)
-                    .scaleEffect(model.isPresented || reduceMotion ? 1 : 0.945, anchor: .top)
+                    .blur(radius: model.isPresented || reduceMotion ? 0 : 5)
+                    .scaleEffect(model.isPresented || reduceMotion ? 1 : 0.90, anchor: .center)
                     .offset(y: model.isPresented || reduceMotion ? 0 : -12)
                     .animation(reduceMotion ? .easeOut(duration: 0.15) :
                                .spring(response: 0.40, dampingFraction: 0.83), value: model.isPresented)
@@ -223,7 +224,23 @@ private struct QuietSparkle: View {
 
 // MARK: - Main Island Container
 
+private struct FocusReveal: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: hidden ? 5 : 0)
+            .offset(y: hidden ? 5 : 0)
+            .opacity(hidden ? 0 : 1)
+    }
+
+    static let transition = AnyTransition.modifier(
+        active: FocusReveal(hidden: true), identity: FocusReveal(hidden: false))
+}
+
 private struct Island: View {
+    @Namespace private var surfaces
+    @State private var sourceCard: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
     var focused: FocusState<Bool>.Binding
@@ -236,15 +253,20 @@ private struct Island: View {
 
             ZStack(alignment: .topLeading) {
                 if model.hasExchange {
-                    ResultCard(model: model, pictureHeight: pictureHeight)
-                        .transition(reduceMotion ? .opacity :
-                            .opacity.combined(with: .offset(y: -8)).combined(with: .scale(scale: 0.985, anchor: .top)))
+                    ResultCard(model: model, pictureHeight: pictureHeight,
+                               surfaces: surfaces, sourceCard: sourceCard)
+                        .transition(reduceMotion ? .opacity : FocusReveal.transition)
                 } else {
-                    SuggestionRow(model: model)
-                        .transition(.opacity)
+                    SuggestionRow(model: model, surfaces: surfaces) { command in
+                        sourceCard = command
+                        model.ask(command)
+                    }
+                    .transition(.opacity)
                 }
             }
-            .clipped()
+            .onChange(of: model.hasExchange) { _, active in
+                if !active { sourceCard = nil }
+            }
 
             Hint(timerOn: model.timerLive)
                 .padding(.top, 1)
@@ -635,7 +657,7 @@ private struct InputPill: View {
         case .idle: return "Ask Jarvis anything…"
         case .listening: return "Listening…"
         case .transcribing: return "Processing voice…"
-        case .thinking: return "Thinking…"
+        case .thinking: return "Ask a follow-up…"
         case .speaking: return "Speaking…"
         }
     }
@@ -760,29 +782,35 @@ private struct PromptPlaceholder: View {
 
 // MARK: - Acoustic & Thinking Indicators
 
-private struct OrbitSpinner: View {
+// Orthographic projection of latitude rings. Depth controls dot size and light.
+private struct DotGlobe: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tl in
-            let t = reduceMotion ? 0 : tl.date.timeIntervalSinceReferenceDate
-            ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                    .frame(width: 18, height: 18)
-
-                ForEach(0..<3, id: \.self) { i in
-                    Circle()
-                        .fill(Color.white.opacity(0.88 - Double(i) * 0.18))
-                        .frame(width: 3.8, height: 3.8)
-                        .offset(
-                            x: cos(t * 2.8 + Double(i) * 2.094) * 8.5,
-                            y: sin(t * 2.8 + Double(i) * 2.094) * 8.5
-                        )
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { timeline in
+            let angle = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 1.55
+            Canvas { context, size in
+                let radius = min(size.width, size.height) * 0.45
+                for ring in -3...3 {
+                    let latitude = Double(ring) * 0.44
+                    let count = Int(17 * cos(latitude))
+                    for index in 0..<count {
+                        let phase = angle + Double(index) * 2 * .pi / Double(count)
+                        let x = cos(latitude) * sin(phase)
+                        let z = cos(latitude) * cos(phase)
+                        let y = sin(latitude) * 0.94 - z * 0.342
+                        let light = (1 + z * 0.94 + sin(latitude) * 0.342) / 2
+                        let d = 0.75 + light * 0.95
+                        let rect = CGRect(x: size.width / 2 + x * radius - d / 2,
+                                          y: size.height / 2 + y * radius - d / 2,
+                                          width: d, height: d)
+                        context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.12 + light * 0.8)))
+                    }
                 }
             }
-            .frame(width: 26, height: 26)
+            .frame(width: 24, height: 24)
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -791,6 +819,8 @@ private struct OrbitSpinner: View {
 private struct SuggestionRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: Model
+    let surfaces: Namespace.ID
+    let select: (String) -> Void
 
     private var chips: [(String, String, String, String)] {
         var rows = [
@@ -808,7 +838,7 @@ private struct SuggestionRow: View {
     var body: some View {
         HStack(spacing: 8) {
             ForEach(Array(chips.enumerated()), id: \.element.1) { index, chip in
-                Button { model.ask(chip.3) } label: {
+                Button { select(chip.3) } label: {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 9) {
                             cardIcon(chip.0)
@@ -823,7 +853,7 @@ private struct SuggestionRow: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
                 }
-                .buttonStyle(ActionCardStyle())
+                .buttonStyle(ActionCardStyle(surfaces: surfaces, command: chip.3))
                 .focusable(false)
                 .offset(y: model.isPresented || reduceMotion ? 0 : 6)
                 .opacity(model.isPresented ? 1 : 0)
@@ -850,13 +880,22 @@ private struct SuggestionRow: View {
 }
 
 private struct ActionCardStyle: ButtonStyle {
+    let surfaces: Namespace.ID
+    let command: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(Color.white.opacity(configuration.isPressed ? 0.17 : (hovered ? 0.13 : 0.075)),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                let tile = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.17 : (hovered ? 0.13 : 0.075)))
+                if reduceMotion {
+                    tile
+                } else {
+                    tile.matchedGeometryEffect(id: command, in: surfaces)
+                }
+            }
             .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : 1))
             .offset(y: !reduceMotion && hovered && !configuration.isPressed ? -2 : 0)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovered)
@@ -872,6 +911,9 @@ private struct ResultCard: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject var model: Model
     var pictureHeight: CGFloat = 0
+
+    let surfaces: Namespace.ID
+    let sourceCard: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -890,9 +932,7 @@ private struct ResultCard: View {
 
                     Spacer(minLength: 8)
 
-                    if model.waiting {
-                        OrbitSpinner().scaleEffect(0.74)
-                    } else {
+                    if !model.waiting {
                         HStack(spacing: 4) {
                             Image(systemName: model.state == .speaking ? "speaker.wave.2.fill" : "checkmark")
                                 .font(sf(9.5, .semibold))
@@ -919,7 +959,9 @@ private struct ResultCard: View {
             // Main Assistant Response Plate
             VStack(alignment: .leading, spacing: 9) {
                 if model.replyText.isEmpty {
-                    WaitStage()
+                    DotGlobe()
+                        .frame(maxWidth: .infinity)
+                        .transition(reduceMotion ? .opacity : FocusReveal.transition)
                 } else if !model.recapRows.isEmpty {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
@@ -939,7 +981,7 @@ private struct ResultCard: View {
                         .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : FocusReveal.transition)
                     if model.replyText.hasPrefix("WhatsApp access needs macOS Accessibility permission.") {
                         Button("Open Accessibility Settings") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -953,7 +995,15 @@ private struct ResultCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 17))
+            .background {
+                let plate = RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(Color.black.opacity(0.14))
+                if let sourceCard, !reduceMotion {
+                    plate.matchedGeometryEffect(id: sourceCard, in: surfaces)
+                } else {
+                    plate
+                }
+            }
         }
     }
 }
@@ -980,7 +1030,7 @@ private struct RemotePlate: View {
                         .padding(10)
                         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
                 } else {
-                    OrbitSpinner()
+                    DotGlobe()
                 }
             }
             .frame(maxWidth: .infinity)
@@ -1004,20 +1054,6 @@ private struct RemotePlate: View {
                   let http = response as? HTTPURLResponse, http.statusCode < 400,
                   let pic = NSImage(data: data) else { return }
             image = pic
-        }
-    }
-}
-
-private struct WaitStage: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            Text("Thinking…")
-                .font(sf(15, .medium))
-                .foregroundStyle(.white.opacity(reduceMotion ? 0.7 : 0.65 + 0.15 * sin(t * 2.8)))
-                .padding(.vertical, 2)
         }
     }
 }
