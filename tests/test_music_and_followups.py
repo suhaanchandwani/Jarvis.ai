@@ -176,7 +176,8 @@ class MusicVerificationTests(unittest.TestCase):
             "die trying": (1, "Die Trying", "Drake"),
             "prada dem": (2, "Prada Dem", "Gunna"),
         }
-        with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
+        with patch.object(music, "osascript", return_value=(True, "true")), \
+             patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
              patch.object(music, "_best_in_playlist",
                           side_effect=lambda plist, title, artist, **kwargs: tracks.get(title)), \
              patch.object(music, "_current_playlist", return_value=""), \
