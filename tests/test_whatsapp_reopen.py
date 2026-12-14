@@ -37,6 +37,22 @@ class WhatsAppReopenTests(unittest.TestCase):
         self.screen_locked = locked.start()
         self.addCleanup(locked.stop)
 
+    def test_incoming_preview_accepts_metadata_after_the_sender(self):
+        tree = Mock()
+        tree.__enter__ = Mock(return_value=tree)
+        tree.__exit__ = Mock(return_value=False)
+        tree.elements.return_value = ["incoming", "outgoing"]
+        values = {
+            "incoming": ("Alex", "See you tomorrow, 9:02 am, Received from Alex, Disappearing message"),
+            "outgoing": ("Sam", "See you today, 9:04 am, Sent to Sam, Read"),
+        }
+        tree.text.side_effect = lambda row, key: {
+            "AXRole": "AXButton", "AXDescription": values[row][0], "AXValue": values[row][1],
+        }.get(key, "")
+        with patch.object(wa_access, "Tree", return_value=tree), \
+             patch.object(wa_access.subprocess, "check_output", return_value=b"42"):
+            self.assertEqual(wa_access.incoming_previews(), {"Alex": "See you tomorrow"})
+
     def test_summary_falls_back_to_native_when_system_events_lacks_access(self):
         with patch.object(whatsapp, "_open_app"), patch.object(whatsapp.time, "sleep"), \
              patch.object(whatsapp, "_scrape_chats", return_value="NO_ACCESS"), \

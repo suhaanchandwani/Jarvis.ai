@@ -569,7 +569,7 @@ def incoming_previews(*, unread=False, target=None):
     result = {}
     pid = int(subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-x", "WhatsApp"]).split()[0])
     with Tree(pid) as tree:
-        for el in tree.elements():
+        for el in tree.elements(skip_messages=True):
             if tree.text(el, "AXRole") != "AXButton":
                 continue
             name = tree.text(el, "AXDescription")
@@ -590,7 +590,11 @@ def incoming_previews(*, unread=False, target=None):
                         return {}
                     result[key] = [entry[6:], value]
                 continue
-            found = re.fullmatch(r"(.+), (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, Received from ([^,]+)", value, re.I)
+            # Recent WhatsApp releases append comma-separated metadata after the sender.
+            found = re.fullmatch(
+                r"(.+), (?:[^,]* )?\d{1,2}:\d{2}(?: [ap]m)?, Received from [^,]+(?:,.*)?",
+                value, re.I,
+            )
             if found:
                 result.setdefault(name, found[1][:170])
             if target is None and len(result) >= 4:
