@@ -24,7 +24,15 @@ jobs:
           python3 -m venv venv
           venv/bin/python -m pip install requests psutil numpy
       - name: Run regression and native build checks
-        run: bash scripts/check-release.sh
+        run: |
+          set -o pipefail
+          if ! bash scripts/check-release.sh 2>&1 | tee "$RUNNER_TEMP/jarvis-check.log"; then
+            details=$(tail -60 "$RUNNER_TEMP/jarvis-check.log")
+            details=${details//%/%25}
+            details=${details//$'\n'/%0A}
+            echo "::error title=Jarvis regression or native build failed::$details"
+            exit 1
+          fi
 
   release:
     needs: regressions

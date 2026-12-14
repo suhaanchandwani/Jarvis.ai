@@ -3,6 +3,7 @@ from collections import deque
 from concurrent.futures import TimeoutError as FutureTimeout
 from functools import partial
 import os
+import re
 import signal
 import sys
 import threading
@@ -120,6 +121,7 @@ class Jarvis:
         self.wake_preroll = deque(maxlen=12)
         self.brain = Brain()
         self.mic = audio.Mic(stop)
+        self.mic_starting = threading.Lock()
         self.abort = _AnyEvent(stop, self.ui.cancel)
         timers.attach(emit=self.ui.emit)
         eggs.attach(emit=self.ui.emit)
@@ -129,6 +131,9 @@ class Jarvis:
 
     # ---- one interaction ------------------------------------------------
     def think(self, text: str, *, transcribed=False) -> str:
+        mic_reply = self.microphone_command(text)
+        if mic_reply is not None:
+            return mic_reply
         if not transcribed:
             text = vocab.correct(text or "")
         self.ui.state("thinking")
@@ -141,6 +146,54 @@ class Jarvis:
             return f"Sorry, I couldn't reach my brain. {e}"
         finally:
             self.ui.emit_focus()
+
+    def emit_microphones(self, message=""):
+        devices = list(dict.fromkeys(audio.input_devices().values()))
+        self.ui.emit(type="microphones", devices=devices, preferred=self.mic.preferred,
+                     active=self.mic.device_name if self.mic.active else "", message=message)
+
+    def microphone_command(self, text):
+        command = (text or "").strip().strip(" .?!")
+        if re.fullmatch(r"(?:what|which) (?:mic|microphone)(?: (?:am i|are you|is jarvis) using| is active)?", command, re.I):
+            return f"I'm using {self.mic.device_name}." if self.mic.active else "No microphone is active."
+        if re.fullmatch(r"(?:list|show)(?: me)? (?:my |available )?(?:mics|microphones)", command, re.I):
+            devices = list(dict.fromkeys(audio.input_devices().values()))
+            return "Available microphones are " + ", ".join(devices) + "." if devices else "No microphones found."
+        match = re.fullmatch(
+            r"(?:please )?(?:switch (?:my |the )?(?:mic|microphone) to|switch to|select|use) (?:the )?(.+)",
+            command, re.I,
+        )
+        if not match:
+            return None
+        target = match[1]
+        default = re.fullmatch(r"(?:system )?default(?: (?:mic|microphone))?", target, re.I)
+        exact_device = any(name.casefold() == target.casefold() for name in audio.input_devices().values())
+        if not (exact_device or (default and ("mic" in command.casefold())) or re.search(r"(?:mic|microphone)", command, re.I)):
+            return None
+        return self.select_microphone("" if default else target)
+
+    def select_microphone(self, target):
+        devices = list(audio.input_devices().values())
+        if target:
+            needle = target.casefold()
+            matches = [name for name in devices if name.casefold() == needle]
+            if not matches:
+                needle = re.sub(r"\s+(?:mic|microphone)$", "", needle)
+                matches = [name for name in devices if needle in name.casefold()]
+            if len(matches) != 1:
+                return ("Several microphones match that name. Say 'list microphones' for the full names."
+                        if matches else "I couldn't find that microphone. Say 'list microphones' to see your options.")
+            target = matches[0]
+        with self.mic_starting:
+            try:
+                self.mic.select(target)
+            except (OSError, RuntimeError) as exc:
+                self.ui.set_mic_status("Microphone ready" if self.mic.active else "Microphone unavailable")
+                return f"I couldn't switch microphones. {exc}."
+        self.wake_preroll.clear()
+        self.ui.set_mic_status("Microphone ready")
+        self.emit_microphones()
+        return f"I'm using {self.mic.device_name}."
 
     def handle_screen_music_reply(self, music_command, body):
         screen = ""
@@ -359,12 +412,11 @@ class Jarvis:
         hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
         print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
         next_mic_attempt = 0.0
-        mic_starting = threading.Lock()
 
         def start_microphone(allow_prompt=False, ptt=False, startup=False):
             nonlocal next_mic_attempt
             next_mic_attempt = time.monotonic() + 5
-            if self.mic.active or not mic_starting.acquire(blocking=False):
+            if self.mic.active or not self.mic_starting.acquire(blocking=False):
                 return
 
             self.ui.set_mic_status("Connecting microphone")
@@ -386,7 +438,8 @@ class Jarvis:
                                   if authorized else "Allow Jarvis in System Settings → Privacy & Security → Microphone.")
                         self.ui.emit(type="reply", text=detail, final=True)
                 finally:
-                    mic_starting.release()
+                    self.mic_starting.release()
+                    self.emit_microphones()
 
             threading.Thread(target=open_device, daemon=True).start()
 
@@ -427,6 +480,10 @@ class Jarvis:
                         from jarvis.auto_reply import open_recap
                         self.ui.emit(type="catch_up", rows=[])
                         self.ui.emit(type="reply", text=open_recap(cmd["contact"]), final=True)
+                    elif cmd["type"] == "mic_refresh":
+                        self.emit_microphones()
+                    elif cmd["type"] == "mic_select":
+                        self.emit_microphones(self.select_microphone(cmd["device"]))
                     elif cmd["type"] == "ask":
                         self.on_typed(cmd["text"])
                     elif cmd["type"] == "screen":

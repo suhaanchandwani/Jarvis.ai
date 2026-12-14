@@ -4,6 +4,7 @@ import queue
 import re
 import threading
 import time
+from pathlib import Path
 import numpy as np
 import sounddevice as sd
 from . import config
@@ -33,21 +34,22 @@ def microphone_authorization():
         return None
 
 
+_MIC_PREFERENCE = Path.home() / "Library/Application Support/Jarvis/microphone"
+
+
 def input_devices():
-    """Try the system input first, followed by other physical inputs."""
+    """Return eligible inputs in automatic selection order."""
     try:
         devices = list(sd.query_devices())
-    except Exception:
-        return []
-    real = []
+        preferred = sd.default.device[0]
+    except sd.PortAudioError:
+        return {}
+    real = {}
     for index, device in enumerate(devices):
-        if device.get("max_input_channels", 0) < 1:
-            continue
-        if _VIRTUAL_INPUT.search(device.get("name") or ""):
-            continue
-        real.append(index)
-    preferred = sd.default.device[0]
-    return sorted(real, key=lambda index: index != preferred)
+        name = device.get("name") or ""
+        if device.get("max_input_channels", 0) and name and not _VIRTUAL_INPUT.search(name):
+            real[index] = name
+    return dict(sorted(real.items(), key=lambda item: item[0] != preferred))
 
 
 class Mic:
@@ -62,6 +64,28 @@ class Mic:
         self.device_name = ""
         self.missing = False
         self._last_frame = 0.0
+        try:
+            self.preferred = _MIC_PREFERENCE.read_text().strip()
+        except OSError:
+            self.preferred = ""
+
+    def select(self, name):
+        previous = self.preferred
+        self.preferred = name
+        try:
+            self.start(require_preferred=bool(name))
+        except (RuntimeError, OSError, sd.PortAudioError) as exc:
+            self.preferred = previous
+            if not self.active:
+                try:
+                    self.start()
+                except (RuntimeError, OSError, sd.PortAudioError):
+                    raise RuntimeError("The selected microphone failed and no input could be restored") from exc
+            raise RuntimeError(str(exc)) from exc
+        _MIC_PREFERENCE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _MIC_PREFERENCE.with_suffix(".tmp")
+        temporary.write_text(name)
+        temporary.replace(_MIC_PREFERENCE)
 
     def _callback(self, indata, frames, time_info, status):
         if self.stop.is_set() or self._paused:
@@ -81,7 +105,7 @@ class Mic:
             except queue.Full:
                 pass
 
-    def start(self, *, allow_prompt=False):
+    def start(self, *, allow_prompt=False, require_preferred=False):
         authorized = microphone_authorization()
         if authorized != 3 and not (allow_prompt and authorized == 0):
             raise RuntimeError("microphone permission is off")
@@ -90,11 +114,18 @@ class Mic:
             self.missing = True
             raise RuntimeError("no physical input was found in macOS Sound settings")
         self.missing = False
+        ordered = sorted(devices, key=lambda index: devices[index] != self.preferred)
+        if require_preferred:
+            ordered = [index for index in ordered if devices[index] == self.preferred]
+            if len(ordered) != 1:
+                raise RuntimeError("the selected microphone is not uniquely available")
         if self.stream is not None:
             self.stream.close()
             self.stream = None
+        self.flush()
+        self._pre.clear()
         last = None
-        for device in devices:
+        for device in ordered:
             stream = None
             self._last_frame = 0.0
             try:
@@ -113,7 +144,7 @@ class Mic:
                 if stream is not None:
                     stream.close()
                 continue
-            self.device_name = sd.query_devices(device)["name"]
+            self.device_name = devices[device]
             self.stream = stream
             return
         raise last

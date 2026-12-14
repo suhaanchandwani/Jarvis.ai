@@ -161,6 +161,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
             }
         case "heard":
             model.lastHeard = ev["text"] as? String ?? ""
+        case "microphones":
+            model.micDevices = ev["devices"] as? [String] ?? []
+            model.micPreference = ev["preferred"] as? String ?? ""
+            model.micDevice = ev["active"] as? String ?? ""
+            model.micMessage = ev["message"] as? String ?? ""
         case "mic_sample":
             model.micLevel = ev["level"] as? Double ?? 0
             model.micDevice = ev["device"] as? String ?? ""
@@ -534,6 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
         panel.onEscape = { [weak self] in self?.closeActivityPanel() }
         model.micLevel = 0
         bridge.send(["type":"mic_monitor", "enabled":true])
+        bridge.send(["type":"mic_refresh"])
         activityPanel = panel
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.alphaValue = 0

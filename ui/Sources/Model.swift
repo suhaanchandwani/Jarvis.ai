@@ -11,6 +11,9 @@ final class Model: ObservableObject {
 
     @Published var state: JState = .idle
     @Published var micDevice = ""
+    @Published var micDevices: [String] = []
+    @Published var micPreference = ""
+    @Published var micMessage = ""
     @Published var micLevel = 0.0
     @Published var lastHeard = ""
     @Published var recapRows = [[String:String]]()

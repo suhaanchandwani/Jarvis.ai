@@ -173,6 +173,11 @@ class UI:
         if t == "mic_monitor":
             self.mic_monitor = bool(msg.get("enabled"))
             return
+        if t in {"mic_refresh", "mic_select"}:
+            device = msg.get("device", "")
+            if isinstance(device, str):
+                self.commands.put({"type": t, "device": device})
+            return
         if t == "open_recap":
             self.commands.put({"type": t, "contact": msg.get("contact") or ""})
             return

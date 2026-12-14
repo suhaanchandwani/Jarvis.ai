@@ -459,8 +459,29 @@ struct ActivityPopover: View {
             Text(model.micStatus == "Microphone ready" && !model.micDevice.isEmpty ? model.micDevice : model.micStatus)
                 .font(sf(11, .medium))
                 .foregroundStyle(.secondary)
-            Text(model.lastHeard.isEmpty ? "Waiting for a spoken command" : "Heard “\(model.lastHeard)”")
-                .font(sfr(11)).foregroundStyle(.secondary).lineLimit(1).help(model.lastHeard)
+            Menu {
+                Button {
+                    model.send?(["type": "mic_select", "device": ""])
+                } label: {
+                    if model.micPreference.isEmpty { Label("System Default", systemImage: "checkmark") }
+                    else { Text("System Default") }
+                }
+                ForEach(model.micDevices, id: \.self) { device in
+                    Button {
+                        model.send?(["type": "mic_select", "device": device])
+                    } label: {
+                        if model.micPreference == device { Label(device, systemImage: "checkmark") }
+                        else { Text(device) }
+                    }
+                }
+            } label: {
+                Label("Select Microphone", systemImage: "mic")
+            }
+            .font(sf(11, .medium))
+            Text(!model.micMessage.isEmpty ? model.micMessage :
+                 model.lastHeard.isEmpty ? "Waiting for a spoken command" : "Heard “\(model.lastHeard)”")
+                .font(sfr(11)).foregroundStyle(.secondary).lineLimit(1)
+                .help(model.micMessage.isEmpty ? model.lastHeard : model.micMessage)
             if let end = model.timerEnds {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let remaining = end.timeIntervalSince(context.date)
