@@ -412,6 +412,7 @@ class Jarvis:
         hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
         print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
         next_mic_attempt = 0.0
+        pending_ptt = False
 
         def start_microphone(allow_prompt=False, ptt=False, startup=False):
             nonlocal next_mic_attempt
@@ -426,8 +427,6 @@ class Jarvis:
                     self.mic.start(allow_prompt=allow_prompt)
                     print("Microphone stream started.", flush=True)
                     self.ui.set_mic_status("Microphone ready")
-                    if ptt and self.ui.ptt_down.is_set():
-                        self.ui.commands.put({"type": "ptt"})
                 except Exception as exc:
                     print(f"Microphone unavailable ({exc}). Typed commands still work.")
                     authorized = audio.microphone_authorization() == 3
@@ -461,6 +460,8 @@ class Jarvis:
         try:
             while not stop.is_set():
                 have_mic = self.mic.active
+                if pending_ptt and not self.ui.ptt_down.is_set():
+                    pending_ptt = False
                 if not have_mic and time.monotonic() >= next_mic_attempt:
                     next_mic_attempt = time.monotonic() + 5
                     if audio.microphone_authorization() == 3:
@@ -488,13 +489,22 @@ class Jarvis:
                         self.on_typed(cmd["text"])
                     elif cmd["type"] == "screen":
                         self.on_screen(cmd.get("text") or "", cmd.get("error") or "")
-                    elif cmd["type"] == "enable_mic" or (cmd["type"] == "ptt" and not have_mic):
-                        start_microphone(allow_prompt=True, ptt=cmd["type"] == "ptt")
-                        if cmd["type"] == "ptt":
-                            self.ui.state("idle")
+                    elif cmd["type"] == "enable_mic":
+                        start_microphone(allow_prompt=True)
                     elif cmd["type"] == "ptt" and self.ui.ptt_down.is_set():
-                        self.on_ptt()
+                        if self.mic.active:
+                            pending_ptt = False
+                            self.on_ptt()
+                        else:
+                            pending_ptt = True
+                            start_microphone(allow_prompt=True, ptt=True)
+                            self.ui.state("idle")
                     continue
+                if pending_ptt and self.mic.active:
+                    pending_ptt = False
+                    if self.ui.ptt_down.is_set():
+                        self.on_ptt()
+                        continue
                 poll_auto_reply()
                 if not have_mic:
                     continue

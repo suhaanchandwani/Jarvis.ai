@@ -119,9 +119,9 @@ class Mic:
             ordered = [index for index in ordered if devices[index] == self.preferred]
             if len(ordered) != 1:
                 raise RuntimeError("the selected microphone is not uniquely available")
-        if self.stream is not None:
-            self.stream.close()
-            self.stream = None
+        previous_stream = self.stream
+        self.stream = None
+        self._close_for_retry(previous_stream)
         self.flush()
         self._pre.clear()
         last = None
@@ -139,15 +139,25 @@ class Mic:
                     time.sleep(0.025)
                 if not self._last_frame:
                     raise RuntimeError("the microphone opened but supplied no audio frames")
-            except (sd.PortAudioError, RuntimeError) as error:
+            except (sd.PortAudioError, OSError, RuntimeError) as error:
                 last = error
-                if stream is not None:
-                    stream.close()
+                self._close_for_retry(stream)
                 continue
             self.device_name = devices[device]
             self.stream = stream
             return
         raise last
+
+    @staticmethod
+    def _close_for_retry(stream):
+        if stream is None:
+            return
+        try:
+            stream.close()
+        except (OSError, sd.PortAudioError):
+            # CoreAudio can invalidate the stream before PortAudio closes it.
+            # Keep trying the other inputs when the old handle is already dead.
+            pass
 
     @property
     def active(self):

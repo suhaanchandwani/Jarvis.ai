@@ -1,6 +1,7 @@
 import importlib
 from pathlib import Path
 import sys
+import threading
 import tempfile
 import time
 import unittest
@@ -39,3 +40,75 @@ class MicrophoneSelectionTests(unittest.TestCase):
                     mic.select("")
                     self.assertEqual(mic.device_name, "Built-in")
                     self.assertEqual(audio.Mic().preferred, "")
+
+    def test_failed_core_audio_close_does_not_block_the_next_input(self):
+        class AudioError(Exception):
+            pass
+
+        with patch.dict(sys.modules, {"sounddevice": Mock(PortAudioError=AudioError)}):
+            audio = importlib.import_module("jarvis.audio")
+        with patch.object(audio, "_MIC_PREFERENCE", Mock(**{"read_text.return_value": ""})), \
+             patch.object(audio, "microphone_authorization", return_value=3), \
+             patch.object(audio, "input_devices", return_value={1: "Unavailable", 2: "Built-in"}):
+            mic = audio.Mic()
+            mic.stream = Mock(**{"close.side_effect": audio.sd.PortAudioError("device unplugged")})
+            failed_stream = Mock(**{
+                "start.side_effect": audio.sd.PortAudioError("cannot start"),
+                "close.side_effect": audio.sd.PortAudioError("invalid stream"),
+            })
+            available_stream = Mock(active=True)
+            available_stream.start.side_effect = lambda: setattr(mic, "_last_frame", time.monotonic())
+            with patch.object(audio.sd, "InputStream", side_effect=[failed_stream, available_stream]):
+                mic.start()
+            self.assertTrue(mic.active)
+            self.assertEqual(mic.device_name, "Built-in")
+            failed_stream.close.assert_called_once()
+
+    def test_hold_during_startup_records_only_if_still_held(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("jarvis_test_main", Path(__file__).parents[1] / "main.py")
+        app = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"jarvis.stt": Mock(), "sounddevice": Mock()}), \
+             patch.object(sys, "stdout", Mock()), patch.object(sys, "stderr", Mock()):
+            spec.loader.exec_module(app)
+
+        for release_before_connection in (False, True):
+            with self.subTest(release_before_connection=release_before_connection):
+                jarvis = app.Jarvis.__new__(app.Jarvis)
+                jarvis.brain = Mock()
+                jarvis.speaker = Mock()
+                jarvis.ui = Mock(enabled=False)
+                jarvis.ui.ptt_down = threading.Event()
+                jarvis.mic = Mock(active=False)
+                jarvis.mic.start.side_effect = lambda **_: setattr(jarvis.mic, "active", True)
+                jarvis.mic_starting = threading.Lock()
+                app.stop = threading.Event()
+                jarvis.on_ptt = Mock(side_effect=app.stop.set)
+                background_jobs = []
+
+                def defer(*, target, daemon):
+                    return Mock(**{"start.side_effect": lambda: background_jobs.append(target)})
+
+                def command(timeout):
+                    if jarvis.ui.next_command.call_count == 1:
+                        jarvis.ui.ptt_down.set()
+                        return {"type": "ptt"}
+                    if jarvis.ui.next_command.call_count == 2:
+                        if release_before_connection:
+                            jarvis.ui.ptt_down.clear()
+                        background_jobs[-1]()
+                        return None
+                    self.fail("The pending push-to-talk request was not completed")
+
+                jarvis.ui.next_command.side_effect = command
+                with patch.object(app.threading, "Thread", side_effect=defer), \
+                     patch.object(app.os.path, "isfile", return_value=False), \
+                     patch.object(app.audio, "microphone_authorization", return_value=3), \
+                     patch.object(app.phone_mod, "start"), patch.object(app.phone_mod, "poll", return_value=None), \
+                     patch("jarvis.auto_reply.poll", side_effect=app.stop.set), \
+                     patch.object(jarvis, "emit_microphones"), patch("builtins.print"):
+                    jarvis.run()
+
+                self.assertEqual(jarvis.on_ptt.call_count, 0 if release_before_connection else 1)
+                jarvis.mic.start.assert_called_once()
