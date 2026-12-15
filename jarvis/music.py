@@ -973,7 +973,34 @@ def _play_in_playlist(plist: str, title: str, artist: str, suffix: str) -> str:
     return _start_playlist_row(plist, idx, name, art, suffix)
 
 
+_RESUME_PLAYLIST_TRACK = r'''
+on run argv
+    tell application "Music"
+        if player state is not paused then return "NO_MATCH"
+        try
+            if (name of current playlist as string) is not (item 1 of argv) then return "NO_MATCH"
+            set chosen to current track
+            if (name of chosen as string) is not (item 2 of argv) then return "NO_MATCH"
+            if (artist of chosen as string) is not (item 3 of argv) then return "NO_MATCH"
+        on error
+            return "NO_MATCH"
+        end try
+        play
+        return "RESUMED"
+    end tell
+end run
+'''
+
+
 def _start_playlist_row(plist: str, idx: int, name: str, art: str, suffix: str) -> str:
+    # Resume a verified paused track in place. Background Return can be ignored,
+    # and restarting the row can discard changes the user made to Up Next.
+    if art and osascript(_RESUME_PLAYLIST_TRACK, args=[plist, name, art], timeout=6) == (True, "RESUMED"):
+        said = _confirm_playing(name, art, suffix, stop_on_miss=False)
+        if said:
+            return said
+        who = f"{name} by {art}"
+        return f"I found {who}, but couldn't verify that Music resumed."
     ok, started = osascript(_PLAY_ROW, args=[plist, str(idx), name, art], timeout=30)
     if ok and (started or "").strip() == "REVEALED":
         from . import keys

@@ -369,6 +369,29 @@ class MusicVerificationTests(unittest.TestCase):
         start.assert_called_once_with("Favorite Songs", 1, "Top Song", "Artist",
                                       "from your favourite songs")
 
+    def test_matching_paused_favourite_resumes_without_pressing_return(self):
+        playing = "Playing Example Song by Example Artist, from your favourite songs."
+        with patch.object(music, "osascript", return_value=(True, "RESUMED")) as script, \
+             patch.object(music, "_confirm_playing", return_value=playing) as verify, \
+             patch("jarvis.keys.tap", side_effect=AssertionError("background Return")):
+            self.assertEqual(music._start_playlist_row("Favourite Songs", 5, "Example Song",
+                                                       "Example Artist", "from your favourite songs"), playing)
+        script.assert_called_once_with(music._RESUME_PLAYLIST_TRACK,
+                                       args=["Favourite Songs", "Example Song", "Example Artist"], timeout=6)
+        verify.assert_called_once_with("Example Song", "Example Artist", "from your favourite songs",
+                                       stop_on_miss=False)
+        self.assertIn("name of current playlist", music._RESUME_PLAYLIST_TRACK)
+        self.assertIn("name of chosen", music._RESUME_PLAYLIST_TRACK)
+        self.assertIn("artist of chosen", music._RESUME_PLAYLIST_TRACK)
+
+    def test_other_paused_song_is_not_resumed(self):
+        with patch.object(music, "osascript", side_effect=[(True, "NO_MATCH"), (True, "BAD_SELECTION")]) as script, \
+             patch.object(music, "_confirm_playing") as verify:
+            reply = music._start_playlist_row("Favourite Songs", 5, "Example Song", "Example Artist", "")
+        self.assertIn("did not start", reply)
+        self.assertEqual(script.call_args_list[1].args[0], music._PLAY_ROW)
+        verify.assert_not_called()
+
     def test_favourites_verifies_native_playlist_play_before_using_return(self):
         with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
              patch.object(music, "osascript", side_effect=[(True, "Top Song\tArtist"), (True, "Playing Top Song by Artist.")]) as script, \
