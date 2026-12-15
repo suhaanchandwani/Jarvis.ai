@@ -78,10 +78,22 @@ class MicrophoneSelectionTests(unittest.TestCase):
         app = self.load_app()
         jarvis = app.Jarvis.__new__(app.Jarvis)
         jarvis.select_microphone = Mock(return_value="selected")
+        jarvis.mic_starting = threading.Lock()
         with patch.object(app.audio, "input_devices", return_value={1: "Mac mini Microphone", 2: "USB Input"}):
             self.assertEqual(jarvis.microphone_command("switch my mic to USB"), "selected")
             jarvis.select_microphone.assert_called_once_with("USB")
             self.assertIsNone(jarvis.microphone_command("switch to Safari"))
+
+    def test_mic_selection_returns_while_core_audio_is_busy(self):
+        app = self.load_app()
+        jarvis = app.Jarvis.__new__(app.Jarvis)
+        jarvis.mic_starting = threading.Lock()
+        jarvis.mic = Mock()
+        with jarvis.mic_starting, patch.object(app.audio, "input_devices") as devices:
+            self.assertIn("still opening", jarvis.microphone_command("switch my mic to USB"))
+            self.assertIn("still opening", jarvis.select_microphone(""))
+            devices.assert_not_called()
+            jarvis.mic.select.assert_not_called()
 
     def test_hold_during_startup_records_only_if_still_held(self):
         app = self.load_app()

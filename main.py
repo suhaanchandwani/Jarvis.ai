@@ -167,29 +167,35 @@ class Jarvis:
             return None
         target = match[1]
         default = re.fullmatch(r"(?:system )?default(?: (?:mic|microphone))?", target, re.I)
-        exact_device = any(name.casefold() == target.casefold() for name in audio.input_devices().values())
-        if not (exact_device or (default and ("mic" in command.casefold())) or re.search(r"\b(?:mic|microphone)\b", command, re.I)):
-            return None
+        explicit_mic = re.search(r"\b(?:mic|microphone)\b", command, re.I)
+        if not explicit_mic:
+            if self.mic_starting.locked() or not any(
+                name.casefold() == target.casefold() for name in audio.input_devices().values()
+            ):
+                return None
         return self.select_microphone("" if default else target)
 
     def select_microphone(self, target):
-        devices = list(audio.input_devices().values())
-        if target:
-            needle = target.casefold()
-            matches = [name for name in devices if name.casefold() == needle]
-            if not matches:
-                needle = re.sub(r"\s+(?:mic|microphone)$", "", needle)
-                matches = [name for name in devices if needle in name.casefold()]
-            if len(matches) != 1:
-                return ("Several microphones match that name. Say 'list microphones' for the full names."
-                        if matches else "I couldn't find that microphone. Say 'list microphones' to see your options.")
-            target = matches[0]
-        with self.mic_starting:
-            try:
-                self.mic.select(target)
-            except (OSError, RuntimeError) as exc:
-                self.ui.set_mic_status("Microphone ready" if self.mic.active else "Microphone unavailable")
-                return f"I couldn't switch microphones. {exc}."
+        if not self.mic_starting.acquire(blocking=False):
+            return "macOS is still opening the microphone. Typed commands are available."
+        try:
+            if target:
+                devices = list(audio.input_devices().values())
+                needle = target.casefold()
+                matches = [name for name in devices if name.casefold() == needle]
+                if not matches:
+                    needle = re.sub(r"\s+(?:mic|microphone)$", "", needle)
+                    matches = [name for name in devices if needle in name.casefold()]
+                if len(matches) != 1:
+                    return ("Several microphones match that name. Say 'list microphones' for the full names."
+                            if matches else "I couldn't find that microphone. Say 'list microphones' to see your options.")
+                target = matches[0]
+            self.mic.select(target)
+        except (OSError, RuntimeError) as exc:
+            self.ui.set_mic_status("Microphone ready" if self.mic.active else "Microphone unavailable")
+            return f"I couldn't switch microphones. {exc}."
+        finally:
+            self.mic_starting.release()
         self.wake_preroll.clear()
         self.ui.set_mic_status("Microphone ready")
         self.emit_microphones()
