@@ -400,8 +400,8 @@ private struct Header: View {
             .accessibilityLabel("Jarvis logo")
 
             Text("Jarvis")
-                .font(jarvisWord(24, .light))
-                .tracking(0.45)
+                .font(sfw(26, .light))
+                .tracking(0.8)
                 .foregroundStyle(.white.opacity(0.96))
                 .fixedSize()
 
@@ -423,7 +423,7 @@ private struct Header: View {
                 .frame(width: 7, height: 7)
 
                 Text(caption)
-                    .font(sf(11, .medium))
+                    .font(sfw(10.5, .medium))
                     .contentTransition(.opacity)
             }
             .foregroundStyle(.white.opacity(0.83))
@@ -524,7 +524,8 @@ struct ActivityPopover: View {
                 Image(systemName: "waveform.circle")
                     .font(sf(18, .medium))
                 Text("Jarvis")
-                    .font(jarvisWord(15, .medium))
+                    .font(sfw(16, .light))
+                    .tracking(0.45)
                 Spacer()
                 Text(model.state == .idle ? "Running" : model.state.activityLabel)
                     .font(sfr(11, .medium))
@@ -737,8 +738,8 @@ private struct InputPill: View {
 
                 TextField("", text: $model.input)
                     .textFieldStyle(.plain)
-                    .font(sfd(17, .regular))
-                    .tracking(-0.15)
+                    .font(sfw(16, .regular))
+                    .tracking(0.1)
                     .foregroundStyle(.white.opacity(0.97))
                     .focused(focused)
                     .onKeyPress(.return) {
@@ -808,29 +809,15 @@ private struct InputPill: View {
     }
 }
 
-/// Renders the placeholder with mixed SF Pro Text + SF Pro Expanded on the word "Jarvis".
 private struct PromptPlaceholder: View {
     let state: JState
     let fallback: String
 
     var body: some View {
-        if state == .idle {
-            HStack(spacing: 4.5) {
-                Text("Ask")
-                    .font(sfd(16.5, .regular))
-                Text("Jarvis")
-                    .font(jarvisWord(15.5, .medium))
-                    .tracking(0.7)
-                Text("anything…")
-                    .font(sfd(16.5, .regular))
-            }
-            .foregroundStyle(.white.opacity(0.54))
-        } else {
-            Text(fallback)
-                .font(sfd(16.5, .regular))
-                .tracking(-0.1)
-                .foregroundStyle(.white.opacity(0.63))
-        }
+        Text(state == .idle ? "Ask Jarvis anything…" : fallback)
+            .font(sfw(16))
+            .tracking(0.1)
+            .foregroundStyle(.white.opacity(state == .idle ? 0.54 : 0.63))
     }
 }
 
@@ -926,7 +913,7 @@ private struct SuggestionRow: View {
 
     private func cardText(_ label: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(sf(12.5, .semibold)).foregroundStyle(.white.opacity(0.95))
+            Text(label).font(sfw(12, .semibold)).foregroundStyle(.white.opacity(0.95))
             Text(subtitle).font(sf(10)).foregroundStyle(.white.opacity(0.58))
                 .fixedSize(horizontal: false, vertical: true)
         }

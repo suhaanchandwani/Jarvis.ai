@@ -67,11 +67,25 @@ def place(contact, announcement=""):
         name, error = _prepare_chat(contact, name, family)
         if error:
             return error
-        if announcement:
-            return _place_alert(name, announcement, routes, first_output, voice, resources)
-        if _control("dial", name) != "pressed":
-            return f"I couldn't verify the voice-call control for {name}."
-        return f"Requested a WhatsApp voice call to {name}."
+        if not announcement:
+            if _control("dial", name) != "pressed":
+                return f"I couldn't verify the voice-call control for {name}."
+            return f"Requested a WhatsApp voice call to {name}."
+        result = _place_alert(name, announcement, routes, first_output, voice, resources)
+    if result is not None:
+        return result
+    return _message_unanswered_alert(name, announcement)
+
+
+def _message_unanswered_alert(name, announcement):
+    if focus_active():
+        return f"The call to {name} went unanswered. WhatsApp is paused in focus mode, so I didn't send the alert."
+    result = whatsapp._named_chat(name, announcement, direct_only=True)
+    if result.startswith("WhatsApp message sent to "):
+        return f"{name} didn't answer, so I sent your alert on WhatsApp."
+    if result in {"missing", "ambiguous chat", "number not registered", "ready"}:
+        return f"The call to {name} went unanswered. I couldn't verify the same WhatsApp chat, so I didn't send the alert."
+    return f"The call to {name} went unanswered. {result}"
 
 
 def _prepare_chat(contact, name, family):
@@ -217,6 +231,7 @@ def _listen_reply(name, mic, output):
 
 
 def _announce(name, announcement, mic, voice, *, output):
+    """Return None only when a verified call went unanswered."""
     deadline = time.monotonic() + 45
     saw_window = saw_ringing = False
     absent_polls = 0
@@ -226,10 +241,12 @@ def _announce(name, announcement, mic, voice, *, output):
         if status != previous_status:
             print(f"WhatsApp alert call state: {status}", flush=True)
             previous_status = status
-        saw_window |= status in {"waiting", "unknown", "connected", "ended"}
+        saw_window |= status in {"waiting", "unknown", "connected", "ended", "unanswered", "failed"}
         saw_ringing |= status == "waiting"
         absent_polls = absent_polls + 1 if status == "unavailable" else 0
-        if status == "ended" or (saw_ringing and absent_polls >= 3):
+        if status == "unanswered" or (saw_ringing and (status == "ended" or absent_polls >= 3)):
+            return None
+        if status in {"ended", "failed"}:
             return f"The call to {name} ended before I could speak the alert."
         if status == "locked":
             return "Your Mac locked during the call. Unlock it and check WhatsApp. The alert wasn't spoken."
@@ -240,6 +257,8 @@ def _announce(name, announcement, mic, voice, *, output):
         time.sleep(0.75)
     else:
         ended = _control("end", name)
+        if ended == "ended" and saw_ringing:
+            return None
         if ended == "ended":
             return f"I ended the call to {name} after waiting for WhatsApp to show it was connected. The alert wasn't spoken."
         return f"WhatsApp didn't show a verified connection to {name}. The alert wasn't spoken."

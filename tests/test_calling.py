@@ -105,7 +105,7 @@ class CallTests(unittest.TestCase):
         voice = Mock()
         with patch.object(calling, "_control", side_effect=["waiting", "unavailable", "unavailable", "unavailable"]), \
              patch.object(calling.time, "sleep"):
-            self.assertIn("ended before", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
+            self.assertIsNone(calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
         voice.say.assert_not_called()
 
     def test_explicit_commands(self):
@@ -150,17 +150,57 @@ class CallTests(unittest.TestCase):
 
     @patch.object(calling, "focus_active", return_value=False)
     @patch.object(calling, "_load_saved", return_value={})
-    @patch.object(calling.whatsapp, "_named_chat", return_value="ready")
     @patch.object(calling, "_alert_devices", return_value=[("SokujiVirtualAudio", "SokujiVirtualAudio Output")])
-    def test_unanswered_alert_restores_microphone_without_speaking(self, *_):
-        with patch.object(calling, "_control", side_effect=[
-                "device Original Mic", "selected", "pressed", "ended", "restored"]) as control, \
-             patch.object(calling.time, "monotonic", side_effect=[0, 46]), \
+    def test_timed_out_alert_sends_original_text_after_hanging_up_and_restoring_mic(self, *_):
+        events = []
+
+        def send(name, body, **options):
+            events.append("message" if body else "prepare")
+            if body:
+                self.assertEqual((name, body, options),
+                                 ("Example 😘", "Please come downstairs", {"direct_only": True}))
+                return "WhatsApp message sent to Example 😘."
+            return "ready Example 😘"
+
+        statuses = iter(["device Original Mic", "selected", "pressed", "waiting", "ended", "restored"])
+
+        def control(action, target):
+            events.append(action)
+            return next(statuses)
+
+        with patch.object(calling, "_control", side_effect=control), \
+             patch.object(calling.whatsapp, "_named_chat", side_effect=send), \
+             patch.object(calling.time, "monotonic", side_effect=[0, 1, 46]), \
+             patch.object(calling.time, "sleep"), \
+             patch.object(calling, "_keep_awake"), \
              patch.object(calling.tts, "kokoro_output") as speech:
             speech.return_value.__enter__.return_value.failed = False
-            self.assertIn("wasn't spoken", calling.place("Example", "Please come downstairs"))
+            self.assertEqual(calling.place("Example", "Please come downstairs"),
+                             "Example 😘 didn't answer, so I sent your alert on WhatsApp.")
         speech.return_value.__enter__.return_value.say.assert_not_called()
-        control.assert_called_with("restore", ["SokujiVirtualAudio", "Original Mic"])
+        self.assertEqual(events, ["prepare", "route", "microphone", "dial", "connected",
+                                  "end", "restore", "message"])
+
+    def test_missed_alert_does_not_claim_an_unverified_send(self):
+        with patch.object(calling, "focus_active", return_value=False), \
+             patch.object(calling.whatsapp, "_named_chat", return_value="ambiguous chat") as send:
+            self.assertIn("didn't send", calling._message_unanswered_alert("Example", "Test"))
+        send.assert_called_once_with("Example", "Test", direct_only=True)
+
+    def test_alert_does_not_text_after_a_technical_call_failure(self):
+        with patch.object(calling, "focus_active", return_value=False), \
+             patch.object(calling, "_load_saved", return_value={}), \
+             patch.object(calling, "_alert_devices", return_value=[("Mic", "Output")]), \
+             patch.object(calling, "_keep_awake"), \
+             patch.object(calling.time, "sleep"), \
+             patch.object(calling.tts, "kokoro_output") as speech, \
+             patch.object(calling.whatsapp, "_named_chat", return_value="ready Example") as chat, \
+             patch.object(calling, "_control", side_effect=[
+                 "device Original Mic", "selected", "pressed", "waiting", "failed", "restored"
+             ]):
+            speech.return_value.__enter__.return_value.failed = False
+            self.assertIn("ended before", calling.place("Example", "Test"))
+        chat.assert_called_once_with("Example", "", for_call=True)
 
     def test_answered_alert_plays_once_into_virtual_device(self):
         voice = Mock()
@@ -226,6 +266,13 @@ class CallTests(unittest.TestCase):
         self.assertEqual(wa_access._call_window(tree, "window", "example 😘")[1], "connected")
         values["surface", "AXValue"] = "Call ended"
         self.assertEqual(wa_access._call_window(tree, "window", "example")[1], "ended")
+        values["surface", "AXValue"] = "No answer"
+        self.assertEqual(wa_access._call_window(tree, "window", "example")[1], "unanswered")
+        values["surface", "AXValue"] = "Call failed"
+        self.assertEqual(wa_access._call_window(tree, "window", "example")[1], "failed")
+        values["surface", "AXValue"] = "No answer"
+        tree.children.side_effect = lambda element: ["surface"] if element == "window" else []
+        self.assertEqual(wa_access._call_window(tree, "window", "example"), (None, "unanswered", None, None))
         self.assertIsNone(wa_access._call_window(tree, "window", "different"))
 
     def test_unclear_reply_is_saved_in_original_format_and_replayed(self):

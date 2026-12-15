@@ -669,7 +669,7 @@ def call_control(action, contact):
             return "unavailable"
         end_button, status, unmute_button, mute_button = candidates[0]
         if action == "end":
-            return "ended" if press(end_button, attributes["AXPress"]) == 0 else "unavailable"
+            return "ended" if end_button and press(end_button, attributes["AXPress"]) == 0 else "unavailable"
         if action == "mute":
             if status != "connected":
                 return "unavailable"
@@ -691,7 +691,9 @@ _CALL_END_BUTTONS = {"CallUI_EndCallButton", "CallUI_EndButton", "VoiceCall_Root
 _CALL_TITLE = {"CallUI_HeaderViewHeaderLabel", "CallUI_HeaderViewTitle"}
 _CALL_SUBTITLE = "CallUI_HeaderViewSubtitle"
 _CALL_CLOCK = re.compile(r"(?<![\d:])(?:\d+:)?\d{1,2}:[0-5]\d(?![\d:])")
-_CALL_ENDED = re.compile(r"\b(?:call ended|declined|no answer|busy|call failed|unanswered|didn.t answer)\b", re.I)
+_CALL_UNANSWERED = re.compile(r"\b(?:declined|no answer|busy|unanswered|didn.t answer)\b", re.I)
+_CALL_FAILED = re.compile(r"\bcall failed\b", re.I)
+_CALL_ENDED = re.compile(r"\bcall ended\b", re.I)
 _CALL_WAITING = re.compile(r"\b(?:ringing|calling|connecting|reconnecting|waiting|on hold)\b", re.I)
 
 
@@ -730,9 +732,13 @@ def _call_window(tree, window, name):
         and _without_chat_suffix(re.split(r" [-–] whatsapp voice call$", title)[0]) == target
         for title in titles
     )
-    if not (named_window or any(_without_chat_suffix(title) == target for title in titles)) or len(end_buttons) != 1:
+    if not (named_window or any(_without_chat_suffix(title) == target for title in titles)):
         return None
-    if any(_CALL_ENDED.search(label) for label in subtitles):
+    if any(_CALL_FAILED.search(label) for label in subtitles):
+        status = "failed"
+    elif any(_CALL_UNANSWERED.search(label) for label in subtitles):
+        status = "unanswered"
+    elif any(_CALL_ENDED.search(label) for label in subtitles):
         status = "ended"
     elif any(_CALL_WAITING.search(label) for label in subtitles):
         status = "waiting"
@@ -740,4 +746,9 @@ def _call_window(tree, window, name):
         status = "connected"
     else:
         status = "unknown"
-    return end_buttons[0], status, unmute_button, mute_button
+    if len(end_buttons) == 1:
+        return end_buttons[0], status, unmute_button, mute_button
+    # The named terminal call window can outlive its hang-up control.
+    if named_window and not end_buttons and status in {"unanswered", "ended", "failed"}:
+        return None, status, None, None
+    return None
