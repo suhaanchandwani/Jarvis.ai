@@ -98,6 +98,18 @@ class VoiceOutputTests(unittest.TestCase):
                     runpy.run_path(server, run_name="__main__")
                 finish.assert_called_once_with(0)
 
+    def test_stalled_kokoro_job_cannot_block_command_processing(self):
+        voice = tts._Kokoro()
+        voice.ready.set()
+        voice.proc = Mock()
+        with patch.object(voice, "_send", return_value=True), \
+             patch.object(tts.time, "monotonic", side_effect=[0, 12]), \
+             patch.object(tts.sys, "stderr", Mock()):
+            self.assertFalse(voice.say("Jarvis initialised."))
+        voice.proc.kill.assert_called_once()
+        self.assertTrue(voice.failed)
+        self.assertEqual(voice._events, {})
+
     def test_parent_detects_partial_playback_as_failure(self):
         voice = tts._Kokoro()
         voice.ready.set()

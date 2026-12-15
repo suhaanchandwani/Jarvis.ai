@@ -158,8 +158,20 @@ class _Kokoro:
             self._events.pop(jid, None)
             return False
         started = False
+        # A blocked CoreAudio write can leave the worker alive without a
+        # completion event. Bound the wait and allow the next reply to restart it.
+        deadline = time.monotonic() + max(10.0, 6.0 + len(text) / 9.0)
         try:
             while not slot["done"].wait(0.04):
+                if time.monotonic() >= deadline:
+                    print("Voice: Kokoro playback timed out.", file=sys.stderr)
+                    self.failed = True
+                    if self.proc is not None:
+                        try:
+                            self.proc.kill()
+                        except ProcessLookupError:
+                            pass
+                    return False
                 if not started and slot["start"].is_set():
                     started = True
                     if on_start:
