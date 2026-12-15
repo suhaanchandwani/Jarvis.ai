@@ -694,7 +694,8 @@ _CALL_CLOCK = re.compile(r"(?<![\d:])(?:\d+:)?\d{1,2}:[0-5]\d(?![\d:])")
 _CALL_UNANSWERED = re.compile(r"\b(?:declined|no answer|busy|unanswered|didn.t answer)\b", re.I)
 _CALL_FAILED = re.compile(r"\bcall failed\b", re.I)
 _CALL_ENDED = re.compile(r"\bcall ended\b", re.I)
-_CALL_WAITING = re.compile(r"\b(?:ringing|calling|connecting|reconnecting|waiting|on hold)\b", re.I)
+_CALL_WAITING = re.compile(r"\b(?:ringing|calling|connecting|waiting)\b", re.I)
+_CALL_INTERRUPTED = re.compile(r"\b(?:reconnecting|on hold)\b", re.I)
 
 
 def _call_window(tree, window, name):
@@ -740,6 +741,8 @@ def _call_window(tree, window, name):
         status = "unanswered"
     elif any(_CALL_ENDED.search(label) for label in subtitles):
         status = "ended"
+    elif any(_CALL_INTERRUPTED.search(label) for label in subtitles):
+        status = "interrupted"
     elif any(_CALL_WAITING.search(label) for label in subtitles):
         status = "waiting"
     elif (named_window and participant) or any(label == "connected" or _CALL_CLOCK.search(label) for label in subtitles):

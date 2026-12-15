@@ -198,11 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
             let seconds = (ev["seconds"] as? Double) ?? Double(ev["seconds"] as? Int ?? 0)
             let endsUnix = (ev["ends"] as? Double) ?? 0
             let label = ev["label"] as? String ?? "Timer"
-            let ends: Date? = {
-                if endsUnix > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: endsUnix) }
-                if seconds > 0 { return Date().addingTimeInterval(seconds) }
-                return nil
-            }()
+            let ends = Model.timerDeadline(endsUnix: endsUnix, seconds: seconds)
             let duration = ev["duration"] as? Double ?? 0
             withAnimation(Model.spring) { model.setTimer(ends: ends, label: label, duration: duration) }
         case "focus":

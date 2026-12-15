@@ -51,7 +51,15 @@ class ExistingCommandTests(unittest.TestCase):
         script.assert_called_once()
         self.assertIn("next track", script.call_args.args[0])
         self.assertIn("current track", script.call_args.args[0])
+        self.assertIn("Music didn't confirm a track change", script.call_args.args[0])
         catalog.assert_not_called()
+
+    def test_natural_now_playing_request_uses_music_and_reports_pause(self):
+        for phrase in ("what song is playing", "what's playing in Apple Music"):
+            with self.subTest(phrase=phrase), \
+                 patch.object(music, "osascript", return_value=(True, "Paused on Example")) as script:
+                self.assertEqual(intent.handle(phrase), "Paused on Example")
+                self.assertIn('if player state is paused then return "Paused on "', script.call_args.args[0])
 
 
 if __name__ == "__main__":

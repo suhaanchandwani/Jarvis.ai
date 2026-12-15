@@ -236,13 +236,16 @@ def _announce(name, announcement, mic, voice, *, output):
     saw_window = saw_ringing = False
     absent_polls = 0
     previous_status = None
-    while time.monotonic() < deadline:
+    while True:
         status = _control("connected", name)
         if status != previous_status:
             print(f"WhatsApp alert call state: {status}", flush=True)
             previous_status = status
-        saw_window |= status in {"waiting", "unknown", "connected", "ended", "unanswered", "failed"}
-        saw_ringing |= status == "waiting"
+        saw_window |= status in {"waiting", "unknown", "interrupted", "connected", "ended", "unanswered", "failed"}
+        if status == "interrupted":
+            saw_ringing = False
+        elif status == "waiting":
+            saw_ringing = True
         absent_polls = absent_polls + 1 if status == "unavailable" else 0
         if status == "unanswered" or (saw_ringing and (status == "ended" or absent_polls >= 3)):
             return None
@@ -254,14 +257,16 @@ def _announce(name, announcement, mic, voice, *, output):
             break
         if not saw_window and absent_polls >= 12:
             return f"WhatsApp did not open a verifiable call window for {name}. The alert wasn't spoken."
+        # Check the most recent state before ending the call. It may have
+        # connected during the final polling interval.
+        if time.monotonic() >= deadline:
+            ended = _control("end", name)
+            if ended == "ended" and status == "waiting":
+                return None
+            if ended == "ended":
+                return f"I ended the call to {name} after waiting for WhatsApp to show it was connected. The alert wasn't spoken."
+            return f"WhatsApp didn't show a verified connection to {name}. The alert wasn't spoken."
         time.sleep(0.75)
-    else:
-        ended = _control("end", name)
-        if ended == "ended" and saw_ringing:
-            return None
-        if ended == "ended":
-            return f"I ended the call to {name} after waiting for WhatsApp to show it was connected. The alert wasn't spoken."
-        return f"WhatsApp didn't show a verified connection to {name}. The alert wasn't spoken."
     try:
         if _control("microphone", mic) != "selected":
             return "The call microphone changed. The alert wasn't spoken."

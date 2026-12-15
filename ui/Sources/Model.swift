@@ -112,6 +112,14 @@ final class Model: ObservableObject {
         // Timer survives hide / Esc — do not clear timerEnds.
     }
 
+    static func timerDeadline(endsUnix: Double, seconds: Double, now: Date = .now) -> Date? {
+        if endsUnix > 0 {
+            let deadline = Date(timeIntervalSince1970: endsUnix)
+            return deadline > now ? deadline : nil
+        }
+        return seconds > 0 ? now.addingTimeInterval(seconds) : nil
+    }
+
     func setTimer(ends: Date?, label: String, duration: TimeInterval) {
         timerDuration = duration
         timerLabel = label.isEmpty ? "Timer" : label

@@ -162,7 +162,7 @@ class CallTests(unittest.TestCase):
                 return "WhatsApp message sent to Example 😘."
             return "ready Example 😘"
 
-        statuses = iter(["device Original Mic", "selected", "pressed", "waiting", "ended", "restored"])
+        statuses = iter(["device Original Mic", "selected", "pressed", "waiting", "waiting", "ended", "restored"])
 
         def control(action, target):
             events.append(action)
@@ -179,7 +179,26 @@ class CallTests(unittest.TestCase):
                              "Example 😘 didn't answer, so I sent your alert on WhatsApp.")
         speech.return_value.__enter__.return_value.say.assert_not_called()
         self.assertEqual(events, ["prepare", "route", "microphone", "dial", "connected",
-                                  "end", "restore", "message"])
+                                  "connected", "end", "restore", "message"])
+
+    def test_last_poll_delivers_alert_if_the_recipient_just_answered(self):
+        voice = Mock()
+        with patch.object(calling, "_control", side_effect=["waiting", "connected", "selected", "ready", "ended"]) as control, \
+             patch.object(calling.time, "monotonic", side_effect=[0, 44.9]), \
+             patch.object(calling.time, "sleep"), patch.object(calling, "_listen_reply", return_value=None):
+            self.assertIn("played your alert", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
+        voice.say.assert_called_once()
+        self.assertEqual([args.args[0] for args in control.call_args_list],
+                         ["connected", "connected", "microphone", "unmute", "end"])
+
+    def test_reconnecting_call_does_not_trigger_the_unanswered_text(self):
+        voice = Mock()
+        with patch.object(calling, "_control", side_effect=[
+                "waiting", "interrupted", "unavailable", "unavailable", "unavailable", "ended"
+             ]), patch.object(calling.time, "monotonic", side_effect=[0, 1, 2, 3, 4, 46]), \
+             patch.object(calling.time, "sleep"):
+            self.assertIn("wasn't spoken", calling._announce("Example", "Test", "Mic", voice, output="Loopback"))
+        voice.say.assert_not_called()
 
     def test_missed_alert_does_not_claim_an_unverified_send(self):
         with patch.object(calling, "focus_active", return_value=False), \

@@ -17,7 +17,9 @@ tell application "Music"
     end try
     if player state is stopped then return "Nothing is playing."
     set t to current track
-    return "Playing " & (name of t as string) & " by " & (artist of t as string)
+    set titleAndArtist to (name of t as string) & " by " & (artist of t as string)
+    if player state is paused then return "Paused on " & titleAndArtist
+    return "Playing " & titleAndArtist
 end tell
 '''
 
@@ -1521,6 +1523,11 @@ def _control_music(action, query, foreground):
             end try
             delay 0.1
         end repeat
+        if player state is not stopped then
+            try
+                if persistent ID of current track is previousID then return "Music didn't confirm a track change."
+            end try
+        end if
     end if
     if player state is stopped''', 1)
         ok, text = osascript(script)

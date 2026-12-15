@@ -1068,7 +1068,11 @@ def parse(text: str):
         return "control_music", {"action": "next"}
     if _PREVIOUS_TRACK.fullmatch(t):
         return "control_music", {"action": "previous"}
-    if re.fullmatch(r"(what('?s| is) (this|playing|the song)|now playing)", low):
+    if re.fullmatch(
+        r"(?:(?:what(?:'s| is) (?:this|playing|the song)|what (?:song|track) is playing)"
+        r"(?: (?:on|in) (?:apple )?music)?|now playing)",
+        low,
+    ):
         return "control_music", {"action": "now_playing"}
     queue_text = re.sub(r"\s+(?:with music in (?:the )?(?:foreground|front))$", "", low)
     queue_options = {"foreground": True} if queue_text != low else {}
