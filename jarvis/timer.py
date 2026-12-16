@@ -53,6 +53,11 @@ def _unit_seconds(unit: str) -> int:
 def parse_duration(text: str):
     """Return seconds, or None if no duration is in the phrase."""
     t = (text or "").strip().lower()
+    # Only the last revision counts. Keep compound units within that revision.
+    if re.search(r"\b(?:timer|count[ -]?down)\b", t):
+        parts = re.split(r"\b(?:actually|i meant|make that|no instead)\b", t)
+        if len(parts) > 1:
+            t = "timer " + parts[-1]
     if re.search(r"\bhalf an hour\b|\bhalf hour\b", t):
         return 1800
     if re.search(r"\bquarter of an hour\b|\bquarter hour\b", t):
@@ -86,6 +91,15 @@ def parse_duration(text: str):
         )
         if m:
             return int(round(_to_num(m.group(1)) * 60))
+    return None
+
+
+def parse_timer_revision(text: str):
+    """Require a duration alone so unrelated follow-ups cannot reset a timer."""
+    unit = r"(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|h|m|s)"
+    part = rf"(?:{_NUM})\s*{unit}"
+    if re.fullmatch(rf"(?:{part}(?: (?:and )?{part})*|half an hour|an hour and a half)(?: instead)?", text, re.I):
+        return parse_duration(text)
     return None
 
 
@@ -169,7 +183,7 @@ def _fire(item: _Item):
             pass
 
 
-def set_timer(seconds: int = 0, label: str = "") -> str:
+def set_timer(seconds: int = 0, label: str = "", *, replace_latest=False) -> str:
     try:
         seconds = int(float(seconds))
     except (TypeError, ValueError, OverflowError):
@@ -183,11 +197,20 @@ def set_timer(seconds: int = 0, label: str = "") -> str:
     item.timer = threading.Timer(seconds, _fire, args=(item,))
     item.timer.daemon = True
     with _lock:
+        if replace_latest:
+            previous = next((it for it in reversed(_items) if it.ends > time.time()), None)
+            if previous is None:
+                return "No timer is running."
+            previous.timer.cancel()
+            _items.remove(previous)
+            item.label = previous.label
         _items.append(item)
         item.timer.start()
         n = len(_items)
     push_state()
     spoken = spoken_duration(seconds)
+    if replace_latest:
+        return f"Timer updated to {spoken}."
     if n > 1:
         return f"Another timer, {spoken}. Starting now."
     return f"Timer set for {spoken}."
@@ -222,4 +245,4 @@ def timer(action: str = "set", seconds: int = 0, label: str = "") -> str:
         return cancel_timer()
     if act in {"status", "remaining", "left"}:
         return timer_status()
-    return set_timer(seconds=seconds, label=label)
+    return set_timer(seconds=seconds, label=label, replace_latest=act == "update")

@@ -4,7 +4,7 @@ import subprocess
 import time
 from . import config, eggs
 from .remind import looks_like_schedule, parse_title, parse_when, schedule
-from .timer import parse_duration
+from .timer import parse_duration, parse_timer_revision
 from .tools import call_tool
 from .wit import flavor
 
@@ -769,6 +769,14 @@ def parse(text: str):
     t = _clean(text)
     if not t:
         return None
+    revision = re.fullmatch(
+        r"(?:(?:actually|i meant)[, ]+)?(?:make it|make that|set it|change it|"
+        r"(?:change|update|reset) (?:my |the |that )?timer)\s+(?:(?:to|for) )?(.+)", t, re.I
+    )
+    if revision:
+        seconds = parse_timer_revision(revision[1])
+        if seconds:
+            return "timer", {"action": "update", "seconds": seconds}
     if re.fullmatch(r"catch me up(?: on (?:my |the )?(?:whatsapp )?chats)?", t, re.I):
         return "_catch_up", {}
     if re.fullmatch(r"actually[, ]+(?:queue it(?: (?:after this|next))?|play it next)", t, re.I):
