@@ -238,6 +238,7 @@ class Mic:
     def record_utterance(self, preroll=None, on_level=None, cancel=None, *, followup=False) -> np.ndarray:
         frames = list(preroll or [])
         started, silent = False, 0.0
+        last_frame_at = time.monotonic()
         t0 = time.monotonic()
         first_speech_timeout = config.FOLLOWUP_REPLY_TIMEOUT if followup else config.WAKE_REPLY_TIMEOUT
         chunk_s = config.CHUNK / config.SAMPLE_RATE
@@ -250,7 +251,10 @@ class Mic:
                 break
             data = self.read_chunk(0.25)
             if data is None:
+                if time.monotonic() - last_frame_at >= config.SILENCE_SECONDS:
+                    break
                 continue
+            last_frame_at = time.monotonic()
             frames.append(data)
             rms = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
             if on_level is not None:

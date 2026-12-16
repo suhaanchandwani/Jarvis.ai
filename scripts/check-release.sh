@@ -11,6 +11,6 @@ xcrun swiftc -swift-version 5 ui/Sources/Model.swift tests/swift/TimerRegression
 "$build_dir/TimerRegression"
 bash ui/build.sh "$build_dir/Jarvis.app"
 codesign --verify "$build_dir/Jarvis.app"
-xcrun clang -O2 -arch arm64 -mmacosx-version-min=14.0 \
-  -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation \
+xcrun clang -x objective-c -fobjc-arc -O2 -arch arm64 -mmacosx-version-min=14.0 \
+  -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation \
   pack/launcher.c -o "$build_dir/Jarvis"

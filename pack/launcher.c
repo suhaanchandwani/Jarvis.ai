@@ -1,4 +1,7 @@
 #include <ApplicationServices/ApplicationServices.h>
+#import <AppKit/AppKit.h>
+#include <dispatch/dispatch.h>
+#include <errno.h>
 #include <glob.h>
 #include <libgen.h>
 #include <limits.h>
@@ -16,6 +19,17 @@
 #include <unistd.h>
 
 extern char **environ;
+
+@interface JarvisLauncherDelegate : NSObject <NSApplicationDelegate>
+@property (nonatomic) pid_t jarvisProcess;
+@end
+
+@implementation JarvisLauncherDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    kill(self.jarvisProcess, SIGTERM);
+    return NSTerminateLater;
+}
+@end
 
 static void die(const char *msg) {
     fprintf(stderr, "Jarvis: %s\n", msg);
@@ -259,12 +273,29 @@ int main(int argc, char **argv) {
         }
         die("could not start Python");
     }
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (keys > 0) {
-        kill(keys, SIGTERM);
-        waitpid(keys, NULL, 0);
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        __attribute__((objc_precise_lifetime))
+        JarvisLauncherDelegate *delegate = [JarvisLauncherDelegate new];
+        delegate.jarvisProcess = child;
+        app.delegate = delegate;
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+        const char *socketPath = sock;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            int status = 0;
+            pid_t result;
+            do {
+                result = waitpid(child, &status, 0);
+            } while (result < 0 && errno == EINTR);
+            if (keys > 0) {
+                kill(keys, SIGTERM);
+                while (waitpid(keys, NULL, 0) < 0 && errno == EINTR) {}
+            }
+            unlink(socketPath);
+            exit(result == child && WIFEXITED(status) ? WEXITSTATUS(status) : 1);
+        });
+        [app run];
     }
-    unlink(sock);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return 0;
 }

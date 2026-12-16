@@ -309,10 +309,18 @@ class Jarvis:
                 floor = 0.9 * floor + 0.1 * min(rms, floor * 1.5)
 
     def from_audio(self, uttered, source: str):
+        if not uttered.size and not self.abort.is_set():
+            self.finish_failed_capture(source, "I didn't capture any speech. Try again.")
+            return
         followup = False
         while uttered.size and not self.abort.is_set():
             self.ui.state("transcribing")
-            text = _call(partial(transcribe, followup=followup), uttered)
+            try:
+                text = _call(partial(transcribe, followup=followup), uttered)
+            except Exception as exc:
+                print(f"Transcription failed: {type(exc).__name__}", flush=True)
+                self.finish_failed_capture(source, "I couldn't transcribe that. Try again.")
+                return
             if self.abort.is_set():
                 break
             print(f"You: {text}")
@@ -342,6 +350,16 @@ class Jarvis:
             uttered = self.mic.record_utterance(
                 on_level=self.ui.level, cancel=self.abort, followup=True,
             )
+        self.ui.state("idle")
+        self.ui.emit(type="done", source=source)
+
+    def finish_failed_capture(self, source, message):
+        if not self.abort.is_set():
+            self.ui.emit(type="user", text="Voice input")
+            self.ui.emit(type="reply", text=message, final=True)
+        self.wake.reset()
+        self.wake_preroll.clear()
+        self.mic.flush()
         self.ui.state("idle")
         self.ui.emit(type="done", source=source)
 
@@ -497,8 +515,10 @@ class Jarvis:
                         self.on_screen(cmd.get("text") or "", cmd.get("error") or "")
                     elif cmd["type"] == "enable_mic":
                         start_microphone(allow_prompt=True)
-                    elif cmd["type"] == "ptt" and self.ui.ptt_down.is_set():
-                        if self.mic.active:
+                    elif cmd["type"] == "ptt":
+                        if not self.ui.ptt_down.is_set():
+                            self.ui.state("idle")
+                        elif self.mic.active:
                             pending_ptt = False
                             self.on_ptt()
                         else:

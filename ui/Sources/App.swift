@@ -80,8 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SCContentSharingPicker
                 return nil
             }
             // Option+Space while typing: PTT. Bare Space stays in the field.
-            if event.keyCode == 49, event.modifierFlags.contains(.option), self.overlay.isKey {
-                if event.type == .keyDown { self.hotPressed() } else { self.hotReleased() }
+            if event.keyCode == 49, self.overlay.isKey,
+               event.modifierFlags.contains(.option) || (event.type == .keyUp && (self.holding || self.holdTimer != nil)) {
+                if event.type == .keyDown {
+                    if !event.isARepeat { self.hotPressed() }
+                } else {
+                    self.hotReleased()
+                }
                 return nil
             }
             return event

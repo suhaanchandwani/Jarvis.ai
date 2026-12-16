@@ -44,8 +44,8 @@ ln -sfn ../../tools/python/cpython-3.12-macos-aarch64-none/bin/python3.12 \
 
 cp "$ROOT/ui/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 echo "==> Compiling native launcher"
-clang -O2 -arch arm64 -mmacosx-version-min=14.0 \
-  -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation \
+clang -x objective-c -fobjc-arc -O2 -arch arm64 -mmacosx-version-min=14.0 \
+  -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation \
   -o "$APP/Contents/MacOS/Jarvis" "$ROOT/pack/launcher.c"
 echo -n "APPL????" > "$APP/Contents/PkgInfo"
 

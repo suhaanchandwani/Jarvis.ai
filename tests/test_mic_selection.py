@@ -137,3 +137,31 @@ class MicrophoneSelectionTests(unittest.TestCase):
 
                 self.assertEqual(jarvis.on_ptt.call_count, 0 if release_before_connection else 1)
                 jarvis.mic.start.assert_called_once()
+
+    def test_empty_capture_exits_listening_and_clears_wake_buffer(self):
+        app = self.load_app()
+        jarvis = app.Jarvis.__new__(app.Jarvis)
+        jarvis.abort = threading.Event()
+        jarvis.ui, jarvis.mic, jarvis.wake = Mock(), Mock(), Mock()
+        jarvis.wake_preroll = [1]
+        jarvis.from_audio(app.np.zeros(0), "voice")
+        jarvis.ui.state.assert_called_once_with("idle")
+        jarvis.ui.emit.assert_any_call(
+            type="reply", text="I didn't capture any speech. Try again.", final=True,
+        )
+        jarvis.ui.emit.assert_any_call(type="done", source="voice")
+        self.assertEqual(jarvis.wake_preroll, [])
+        jarvis.mic.flush.assert_called_once()
+
+    def test_transcription_error_returns_to_idle(self):
+        app = self.load_app()
+        jarvis = app.Jarvis.__new__(app.Jarvis)
+        jarvis.abort = threading.Event()
+        jarvis.ui, jarvis.mic, jarvis.wake = Mock(), Mock(), Mock()
+        jarvis.wake_preroll = []
+        with patch.object(app, "_call", side_effect=RuntimeError), patch("builtins.print"):
+            jarvis.from_audio(app.np.zeros(1280), "ptt")
+        self.assertEqual(jarvis.ui.state.call_args.args, ("idle",))
+        jarvis.ui.emit.assert_any_call(
+            type="reply", text="I couldn't transcribe that. Try again.", final=True,
+        )
