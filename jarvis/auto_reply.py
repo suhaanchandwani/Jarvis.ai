@@ -148,6 +148,7 @@ def _draft(history, message):
         return "reply", style.get("acknowledgement") or ("ok" if style.get("lowercase_openings_percent", 0) > 50 else "Ok")
     response = requests.post(config.OLLAMA_URL + "/api/chat", timeout=40, json={
         "model": config.LLM_MODEL, "stream": False, "format": "json",
+        "keep_alive": config.OLLAMA_KEEP_ALIVE,
         "options": {"temperature": 0.2, "num_predict": 100},
         "messages": [
             {"role": "system", "content": (

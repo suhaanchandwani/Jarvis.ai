@@ -1,4 +1,4 @@
-"""Kokoro voice server. Runs under venv-tts (Python 3.12), driven over stdin/stdout.
+"""Kokoro voice worker. Runs under Python 3.12, driven over stdin/stdout.
 
 Protocol (one JSON object per line):
   in : {"cmd": "say", "id": 3, "text": "..."}     speak text (sentence-pipelined)

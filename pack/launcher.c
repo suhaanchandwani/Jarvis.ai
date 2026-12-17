@@ -238,12 +238,14 @@ int main(int argc, char **argv) {
         }
     }
 
-    rewrite_tts_home(root);
-
     char py[PATH_MAX];
-    snprintf(py, sizeof(py), "%s/venv/bin/python", root);
+    snprintf(py, sizeof(py), "%s/runtime-venv/bin/Jarvis Engine", root);
+    if (access(py, X_OK) != 0) {
+        rewrite_tts_home(root);
+        snprintf(py, sizeof(py), "%s/venv/bin/python", root);
+    }
     char script[PATH_MAX];
-    snprintf(script, sizeof(script), "%s/start.py", root);
+    snprintf(script, sizeof(script), "%s/main.py", root);
     if (access(py, X_OK) != 0) {
         die("missing bundled Python");
     }
@@ -257,6 +259,9 @@ int main(int argc, char **argv) {
         snprintf(sock, sizeof(sock), "/tmp/jarvis-keys.sock");
     }
     setenv("JARVIS_KEYS_SOCK", sock, 1);
+    char launcher_pid[32];
+    snprintf(launcher_pid, sizeof(launcher_pid), "%ld", (long)getpid());
+    setenv("JARVIS_LAUNCHER_PID", launcher_pid, 1);
 
     pid_t keys = fork();
     if (keys == 0) {

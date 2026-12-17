@@ -685,7 +685,7 @@ def _llm_summary(name: str, visible: str, rundown: bool = False, brief: bool = F
             json={
                 "model": config.LLM_MODEL,
                 "stream": False,
-                "keep_alive": "30m",
+                "keep_alive": config.OLLAMA_KEEP_ALIVE,
                 "options": {"temperature": 0, "num_predict": predict, "num_gpu": 99},
                 "messages": [
                     {"role": "system", "content": system},

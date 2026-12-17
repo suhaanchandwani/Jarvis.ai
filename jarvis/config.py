@@ -22,6 +22,9 @@ WHISPER_PROMPT = (
 
 OLLAMA_URL = "http://localhost:11434"
 LLM_MODEL = "qwen2.5:7b"
+OLLAMA_KEEP_ALIVE = "20s"
+WHISPER_IDLE_SECONDS = 45
+KOKORO_IDLE_SECONDS = 45
 
 # Wait to START talking after wake; stop soon after you finish.
 SILENCE_RMS = 180

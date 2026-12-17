@@ -181,22 +181,6 @@ class Brain:
         self.screen_at = 0.0
         self._load()
 
-    def warmup(self):
-        try:
-            requests.post(
-                f"{config.OLLAMA_URL}/api/chat",
-                timeout=30,
-                json={
-                    "model": config.LLM_MODEL,
-                    "messages": [{"role": "user", "content": "ok"}],
-                    "stream": False,
-                    "keep_alive": "30m",
-                    "options": {**_OLLAMA_OPTS, "num_predict": 1},
-                },
-            )
-        except Exception:
-            pass
-
     def _tools_for(self, text: str):
         if intent.messaging_lock(text):
             if intent.wants_apple_messages(text):
@@ -214,7 +198,7 @@ class Brain:
             "model": config.LLM_MODEL,
             "messages": self.history if messages is None else messages,
             "stream": False,
-            "keep_alive": "30m",
+            "keep_alive": config.OLLAMA_KEEP_ALIVE,
             "options": opts,
         }
         if tools:

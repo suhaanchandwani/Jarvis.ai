@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a local double-clickable Jarvis.dmg (Apple Silicon, this machine's venv).
+# Build a local double-clickable Jarvis.dmg for Apple Silicon.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DIST="$ROOT/dist"
@@ -8,11 +8,6 @@ trap 'rm -rf "$scratch"' EXIT
 STAGE="$scratch/dmg-stage"
 APP="$STAGE/Jarvis.app"
 RES="$APP/Contents/Resources/App"
-if [ ! -x "$ROOT/venv/bin/python" ]; then
-  echo "Missing venv. Run: python3 -m venv venv && ./venv/bin/pip install -r requirements.txt" >&2
-  exit 1
-fi
-
 VERSION=$(cat "$ROOT/VERSION")
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 echo "==> Staging app"
@@ -24,23 +19,25 @@ rsync -a \
   --exclude '.DS_Store' \
   --exclude '.git' \
   --exclude 'dist' \
+  --exclude 'outputs' \
+  --exclude 'contacts.json' \
+  --exclude 'data/local_config.json' \
   --exclude 'data/chat.json' \
   --exclude 'data/gmail.json' \
   --exclude 'ui/build' \
   --exclude 'ui/Jarvis.xcodeproj' \
   --exclude 'Jarvis.xcodeproj' \
   --exclude 'tools/uv-cache' \
+  --exclude '/tools/' \
+  --exclude '/venv/' \
+  --exclude '/venv-tts/' \
   --exclude '*.pyc' \
   "$ROOT/" "$RES/"
 
 mkdir -p "$RES/ui/build"
 bash "$ROOT/ui/build.sh" "$RES/ui/build/Jarvis.app"
 
-# Keep interpreters as links. Copying them as files breaks @executable_path/../Python3.
-ln -sfn cpython-3.12.16-macos-aarch64-none \
-  "$RES/tools/python/cpython-3.12-macos-aarch64-none"
-ln -sfn ../../tools/python/cpython-3.12-macos-aarch64-none/bin/python3.12 \
-  "$RES/venv-tts/bin/python"
+bash "$ROOT/pack/bundle-python.sh" "$RES"
 
 cp "$ROOT/ui/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 echo "==> Compiling native launcher"

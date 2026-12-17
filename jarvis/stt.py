@@ -1,11 +1,10 @@
 import re
 import threading
+import time
+from importlib import import_module
 from pathlib import Path
 from functools import lru_cache
-from huggingface_hub import snapshot_download
-from huggingface_hub.errors import LocalEntryNotFoundError
 import numpy as np
-import mlx_whisper
 from . import config
 from . import vocab
 
@@ -36,6 +35,8 @@ def _use_metal():
 def _model_path(model):
     if Path(model).is_dir():
         return model
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
     try:
         cached = Path(snapshot_download(model, local_files_only=True))
     except LocalEntryNotFoundError:
@@ -46,25 +47,39 @@ def _model_path(model):
 
 
 _transcribe_lock = threading.Lock()
+_last_transcription = None
 
 
 def _transcribe(audio, **options):
+    global _last_transcription
     with _transcribe_lock:
         _use_metal()
-        return mlx_whisper.transcribe(audio, **options)
+        whisper = import_module("mlx_whisper")
+        try:
+            return whisper.transcribe(audio, **options)
+        finally:
+            _last_transcription = time.monotonic()
+            # Free intermediate GPU buffers once the transcript is on the CPU.
+            import_module("mlx.core").clear_cache()
 
 
-def warmup():
-    _transcribe(
-        np.zeros(16000, dtype=np.float32),
-        path_or_hf_repo=_model_path(config.WHISPER_MODEL),
-        language="en",
-        temperature=0.0,
-        without_timestamps=True,
-        fp16=True,
-        condition_on_previous_text=False,
-        initial_prompt=vocab.whisper_prompt(),
-    )
+def release_idle():
+    global _last_transcription
+    if not _transcribe_lock.acquire(blocking=False):
+        return
+    try:
+        if (_last_transcription is None
+                or time.monotonic() - _last_transcription < config.WHISPER_IDLE_SECONDS):
+            return
+        # MLX Whisper caches its most recent model in this holder.
+        holder = getattr(import_module("mlx_whisper.transcribe"), "ModelHolder", None)
+        if holder is not None:
+            holder.model = None
+            holder.model_path = None
+        import_module("mlx.core").clear_cache()
+        _last_transcription = None
+    finally:
+        _transcribe_lock.release()
 
 
 def transcribe(audio_int16: np.ndarray, *, reply=False, followup=False) -> str:

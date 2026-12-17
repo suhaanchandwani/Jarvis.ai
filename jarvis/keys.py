@@ -96,9 +96,10 @@ def _ensure_poster(require_helper=False) -> str:
     if time.monotonic() < _next_helper_launch:
         return ""
     _next_helper_launch = time.monotonic() + 30
-    app = _python_app()
     helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "key_helper.py")
-    if not app or not os.path.isfile(helper):
+    bundled = os.path.join(os.path.dirname(os.path.dirname(helper)), "runtime-venv", "bin", "Jarvis Controls")
+    app = "" if os.access(bundled, os.X_OK) else _python_app()
+    if not (app or os.access(bundled, os.X_OK)) or not os.path.isfile(helper):
         return ""
     os.makedirs(folder, exist_ok=True)
     status = os.path.join(folder, "pykeys.status")
@@ -108,14 +109,21 @@ def _ensure_poster(require_helper=False) -> str:
         except OSError:
             pass
     import subprocess
-    subprocess.run(
-        ["open", "-g", "-n", "-a", app, "--args", helper, status, sock, str(os.getpid())],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    args = [helper, status, sock, str(os.getpid())]
+    if app:
+        subprocess.run(["open", "-g", "-n", "-a", app, "--args", *args], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        try:
+            subprocess.Popen([bundled, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return ""
     deadline = time.time() + 5
     while time.time() < deadline:
+        if not app and os.path.isfile(status):
+            with open(status, encoding="utf-8") as result:
+                if result.readline().strip() == "denied":
+                    return ""
         if _ask_sock(sock, "ping") == "ok":
             _helper_sock = sock
             return "helper"

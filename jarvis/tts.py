@@ -11,6 +11,7 @@ from . import config
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _TTS_PY = os.path.join(_ROOT, "venv-tts", "bin", "python")
+_BUNDLED_TTS_PY = os.path.join(_ROOT, "runtime-venv", "bin", "Jarvis Voice")
 _SERVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tts_server.py")
 _MODELS = os.path.join(_ROOT, "models")
 
@@ -61,6 +62,7 @@ class _Kokoro:
 
     def __init__(self, output_device=None):
         self.output_device = output_device
+        self.python = _BUNDLED_TTS_PY if os.path.isfile(_BUNDLED_TTS_PY) else _TTS_PY
         self.proc = None
         self.ready = threading.Event()
         self.failed = False
@@ -71,7 +73,7 @@ class _Kokoro:
 
     def available(self) -> bool:
         return (
-            os.path.isfile(_TTS_PY)
+            os.path.isfile(self.python)
             and os.path.isfile(os.path.join(_MODELS, getattr(config, "KOKORO_MODEL", "kokoro-v1.0.onnx")))
             and os.path.isfile(os.path.join(_MODELS, getattr(config, "KOKORO_VOICES", "voices-v1.0.bin")))
         )
@@ -84,7 +86,7 @@ class _Kokoro:
         env["MallocNanoZone"] = "0"
         env["PYTHONUNBUFFERED"] = "1"
         cmd = [
-            _TTS_PY, _SERVER,
+            self.python, _SERVER,
             os.path.join(_MODELS, getattr(config, "KOKORO_MODEL", "kokoro-v1.0.onnx")),
             os.path.join(_MODELS, getattr(config, "KOKORO_VOICES", "voices-v1.0.bin")),
             self.voice,
@@ -196,6 +198,17 @@ class _Kokoro:
         if self.proc is not None and not self.failed:
             self._send({"cmd": "stop"})
 
+    def close(self):
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            self._send({"cmd": "quit"})
+        try:
+            self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
 
 @contextmanager
 def kokoro_output(device):
@@ -209,13 +222,7 @@ def kokoro_output(device):
     try:
         yield voice
     finally:
-        if voice.proc is not None:
-            voice._send({"cmd": "quit"})
-            try:
-                voice.proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                voice.proc.kill()
-                voice.proc.wait()
+        voice.close()
 
 
 class Speaker:
@@ -224,6 +231,8 @@ class Speaker:
         self.kokoro = _Kokoro()
         self.use_kokoro = getattr(config, "TTS_USE_KOKORO", True)
         self._interrupt = threading.Event()
+        self._speech_lock = threading.Lock()
+        self._last_spoken = None
         if self.use_kokoro and self.kokoro.available():
             self.kokoro.start()
             print(f"Voice: Kokoro {self.kokoro.voice} (neural, local) — warming up")
@@ -236,7 +245,7 @@ class Speaker:
 
     @property
     def backend(self) -> str:
-        if self.kokoro.ready.is_set() and not self.kokoro.failed:
+        if self.use_kokoro and not self.kokoro.failed:
             return f"kokoro:{self.kokoro.voice}"
         return f"say:{self.fallback}"
 
@@ -252,12 +261,33 @@ class Speaker:
         )
 
     def _speak_kokoro(self, text, stop_event=None, on_start=None):
-        if self.kokoro.failed and (stop_event is None or not stop_event.is_set()):
-            if self.kokoro.available() and (self.kokoro.proc is None or self.kokoro.proc.poll() is not None):
-                print("Voice: restarting Kokoro.", flush=True)
-                self.kokoro = _Kokoro()
+        with self._speech_lock:
+            if stop_event is not None and stop_event.is_set():
+                return False
+            if self.kokoro.failed:
+                if self.kokoro.available() and (self.kokoro.proc is None or self.kokoro.proc.poll() is not None):
+                    self.kokoro = _Kokoro()
+                    self.kokoro.start()
+            elif self.kokoro.proc is None:
                 self.kokoro.start()
-        return self.kokoro.say(text, stop_event, on_start=on_start, warm_wait=15)
+            try:
+                return self.kokoro.say(text, stop_event, on_start=on_start, warm_wait=15)
+            finally:
+                self._last_spoken = time.monotonic()
+
+    def release_idle(self):
+        if not self._speech_lock.acquire(blocking=False):
+            return
+        try:
+            if (self._last_spoken is None
+                    or time.monotonic() - self._last_spoken < config.KOKORO_IDLE_SECONDS):
+                return
+            self.kokoro.close()
+            if self.use_kokoro and self.kokoro.available():
+                self.kokoro = _Kokoro()
+            self._last_spoken = None
+        finally:
+            self._speech_lock.release()
 
     def announce(self, line: str):
         """Speak lifecycle phrases in the configured voice, allowing for a cold start."""

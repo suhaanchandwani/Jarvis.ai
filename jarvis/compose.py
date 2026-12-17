@@ -97,6 +97,7 @@ def write_message(topic: str, *, short: bool = False) -> str:
             json={
                 "model": config.LLM_MODEL,
                 "stream": False,
+                "keep_alive": config.OLLAMA_KEEP_ALIVE,
                 "options": {
                     "temperature": 0 if short else 0.4,
                     "num_ctx": 4096,

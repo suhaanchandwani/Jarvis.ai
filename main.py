@@ -40,7 +40,7 @@ if __name__ == "__main__":
 from jarvis import audio, config, eggs, images, intent, timer as timers, ui as ui_mod, vocab
 from jarvis.brain import Brain
 from jarvis import phone as phone_mod
-from jarvis.stt import transcribe, transcribe_barge, warmup
+from jarvis.stt import release_idle as release_idle_whisper, transcribe, transcribe_barge
 from jarvis.tts import Speaker, clean_text
 from jarvis.wakeword import WakeWordDetector
 
@@ -425,14 +425,6 @@ class Jarvis:
 
     # ---- loop -----------------------------------------------------------
     def run(self):
-        threading.Thread(target=self.brain.warmup, daemon=True).start()
-        def warm_speech():
-            try:
-                warmup()
-            except Exception as exc:
-                print(f"Speech warm-up failed ({exc}). Will retry when needed.")
-
-        threading.Thread(target=warm_speech, daemon=True).start()
         hot = f"Option+Space to talk, Option+Shift to see the screen (ui port {self.ui.port})." if self.ui.enabled else ""
         print(f"Listening for 'hey jarvis'. {hot} Ctrl+C to quit...")
         next_mic_attempt = 0.0
@@ -483,6 +475,8 @@ class Jarvis:
         from jarvis.auto_reply import poll as poll_auto_reply
         try:
             while not stop.is_set():
+                release_idle_whisper()
+                self.speaker.release_idle()
                 have_mic = self.mic.active
                 if pending_ptt and not self.ui.ptt_down.is_set():
                     pending_ptt = False
@@ -555,6 +549,14 @@ def main():
     if os.environ.get("JARVIS_KEYS_SOCK"):
         from jarvis.key_helper import _hide_dock
         _hide_dock()
+    launcher = os.environ.get("JARVIS_LAUNCHER_PID")
+    if launcher:
+        def watch_launcher():
+            while not stop.wait(1):
+                if os.getppid() != int(launcher):
+                    os._exit(0)
+
+        threading.Thread(target=watch_launcher, daemon=True).start()
     print("Loading models...")
     Jarvis().run()
 
