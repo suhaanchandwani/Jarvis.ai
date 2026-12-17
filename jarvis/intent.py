@@ -1085,15 +1085,18 @@ def parse(text: str):
     queue_text = re.sub(r"\s+(?:with music in (?:the )?(?:foreground|front))$", "", low)
     queue_options = {"foreground": True} if queue_text != low else {}
     queued = re.match(
-        r"^(?:please |can you |could you )?(?:add|put|queue)\s+(.+?)\s+"
-        r"(?:in|into|on|onto|to)\s+(?:my\s+|the\s+)?(?:queue|up next)$",
+        r"^(?:please |can you |could you )?(?:add|put|queue)\s+(?P<song>.+?)\s+"
+        r"(?:in|into|on|onto|to|as)\s+(?:my\s+|the\s+)?"
+        r"(?P<destination>queue|up next|play next|next (?:songs?|tracks?)(?: queue)?)$",
         queue_text,
     )
     if not queued:
-        queued = re.match(r"^(?:please |can you |could you )?queue\s+(.+)$", queue_text)
+        queued = re.match(r"^(?:please |can you |could you )?queue\s+(?P<song>.+)$", queue_text)
     if queued:
-        song = re.sub(r"^(?:the song|the track|song|track)\s+", "", queued.group(1).strip(), flags=re.I)
-        return "control_music", {"action": "add_to_queue", "query": song.strip(" ."), **queue_options}
+        song = re.sub(r"^(?:the song|the track|song|track)\s+", "", queued["song"].strip(), flags=re.I)
+        destination = queued.groupdict().get("destination") or ""
+        action = "play_next" if destination.startswith(("next ", "play next")) else "add_to_queue"
+        return "control_music", {"action": action, "query": song.strip(" ."), **queue_options}
     play_next = re.match(
         r"^(?:please |can you |could you )?play\s+(.+?)\s+next$",
         queue_text,

@@ -5,6 +5,16 @@ from jarvis.brain import Brain
 
 
 class ConversationTests(unittest.TestCase):
+    def test_next_songs_uses_real_music_result_without_asking_the_model(self):
+        with patch.object(Brain, "_load"), patch.object(Brain, "_save"):
+            brain = Brain()
+            reply = "Music couldn't queue Solar Eclipse by Drake & Don Toliver."
+            with patch.object(brain, "_chat") as chat, \
+                 patch("jarvis.intent.call_tool", return_value=reply) as music:
+                self.assertEqual(brain.respond("Add Solar Eclipse to the next songs."), reply)
+            music.assert_called_once_with("control_music", {"action": "play_next", "query": "solar eclipse"})
+            chat.assert_not_called()
+
     def test_spoken_correction_uses_prior_exchange(self):
         with patch.object(Brain, "_load"), patch.object(Brain, "_save"):
             brain = Brain()

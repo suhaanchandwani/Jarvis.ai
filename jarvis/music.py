@@ -1066,6 +1066,10 @@ def _front_app():
 
 
 def _queue_failure(who):
+    from . import keys
+
+    if not keys.ax_trusted():
+        return f"I found {who}, but couldn't queue it. macOS is denying Jarvis Accessibility access."
     if (app := _front_app()) and app != "com.apple.Music":
         return f"Music couldn't queue {who} in the background. Say the same command with Music in front."
     return f"Music didn't accept the queue command for {who}."
