@@ -2,7 +2,6 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
-#include <glob.h>
 #include <libgen.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -34,51 +33,6 @@ extern char **environ;
 static void die(const char *msg) {
     fprintf(stderr, "Jarvis: %s\n", msg);
     exit(1);
-}
-
-static void rewrite_tts_home(const char *root) {
-    char cfg[PATH_MAX];
-    snprintf(cfg, sizeof(cfg), "%s/venv-tts/pyvenv.cfg", root);
-    if (access(cfg, F_OK) != 0) {
-        return;
-    }
-    char pattern[PATH_MAX];
-    snprintf(pattern, sizeof(pattern), "%s/tools/python/cpython-3.12*-macos-aarch64-none/bin", root);
-    glob_t g;
-    if (glob(pattern, 0, NULL, &g) != 0 || g.gl_pathc == 0) {
-        globfree(&g);
-        return;
-    }
-    FILE *in = fopen(cfg, "r");
-    if (!in) {
-        globfree(&g);
-        return;
-    }
-    char tmp[PATH_MAX];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", cfg);
-    FILE *out = fopen(tmp, "w");
-    if (!out) {
-        fclose(in);
-        globfree(&g);
-        return;
-    }
-    char line[1024];
-    int wrote = 0;
-    while (fgets(line, sizeof(line), in)) {
-        if (strncmp(line, "home =", 6) == 0) {
-            fprintf(out, "home = %s\n", g.gl_pathv[0]);
-            wrote = 1;
-        } else {
-            fputs(line, out);
-        }
-    }
-    if (!wrote) {
-        fprintf(out, "home = %s\n", g.gl_pathv[0]);
-    }
-    fclose(in);
-    fclose(out);
-    globfree(&g);
-    rename(tmp, cfg);
 }
 
 static int post_key(pid_t pid, CGKeyCode code, int cmd) {
@@ -182,6 +136,7 @@ int main(int argc, char **argv) {
     setenv("MallocStackLogging", "0", 1);
     setenv("MallocNanoZone", "0", 1);
     setenv("PYTHONUNBUFFERED", "1", 1);
+    setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
 
     char exe[PATH_MAX];
     uint32_t n = sizeof(exe);
@@ -226,7 +181,6 @@ int main(int argc, char **argv) {
     char py[PATH_MAX];
     snprintf(py, sizeof(py), "%s/runtime-venv/bin/Jarvis Engine", root);
     if (access(py, X_OK) != 0) {
-        rewrite_tts_home(root);
         snprintf(py, sizeof(py), "%s/venv/bin/python", root);
     }
     char script[PATH_MAX];

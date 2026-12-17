@@ -14,7 +14,9 @@ from .mac import osascript, quiet_env
 from .messages import _resolve
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_STORE = os.path.join(_ROOT, "data", "gmail.json")
+_LEGACY_STORE = os.path.join(_ROOT, "data", "gmail.json")
+_STORE = (os.path.expanduser("~/Library/Application Support/Jarvis/gmail.json")
+          if os.environ.get("JARVIS_LAUNCHER_PID") else _LEGACY_STORE)
 _KEYCHAIN = "jarvis-gmail"
 _IMAP = "imap.gmail.com"
 _SMTP = "smtp.gmail.com"
@@ -22,7 +24,8 @@ _SMTP = "smtp.gmail.com"
 
 def _load():
     try:
-        with open(_STORE, encoding="utf-8") as f:
+        path = _STORE if os.path.isfile(_STORE) else _LEGACY_STORE
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
             return data
@@ -160,7 +163,9 @@ def _disconnect() -> str:
             ["security", "delete-generic-password", "-s", _KEYCHAIN, "-a", addr],
             capture_output=True, env=quiet_env(),
         )
-    if os.path.isfile(_STORE):
+    if _STORE != _LEGACY_STORE:
+        _save({})  # Prevent reconnecting from the read-only legacy file.
+    elif os.path.isfile(_STORE):
         try:
             os.remove(_STORE)
         except OSError:

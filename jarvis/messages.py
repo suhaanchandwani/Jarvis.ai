@@ -26,7 +26,9 @@ def contacts_automation_status():
     return {0: "allowed", -1744: "approval-needed", -1743: "denied", -600: "app-closed"}.get(status, str(status))
 
 
-CONTACTS_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "contacts.json")
+_LEGACY_CONTACTS_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "contacts.json")
+CONTACTS_PATH = (os.path.expanduser("~/Library/Application Support/Jarvis/contacts.json")
+                 if os.environ.get("JARVIS_LAUNCHER_PID") else _LEGACY_CONTACTS_PATH)
 FAMILY_ALIASES = {
     "mum": ("mum", "mom", "mother", "mama", "mommy"),
     "mom": ("mum", "mom", "mother", "mama", "mommy"),
@@ -235,10 +237,9 @@ SERVICE_BY_KEY = {
 
 
 def _load_saved() -> Dict[str, str]:
-    if not os.path.exists(CONTACTS_PATH):
-        return {}
+    path = CONTACTS_PATH if os.path.isfile(CONTACTS_PATH) else _LEGACY_CONTACTS_PATH
     try:
-        with open(CONTACTS_PATH) as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return {str(k).lower(): str(v).strip() for k, v in data.items() if str(v).strip()}
     except (OSError, json.JSONDecodeError):
@@ -251,18 +252,13 @@ def save_contact(alias: str, name_or_handle: str) -> str:
     name_or_handle = name_or_handle.strip()
     if not alias or not name_or_handle:
         return "Need both an alias and a name or phone number."
-    data = {}
-    if os.path.exists(CONTACTS_PATH):
-        try:
-            with open(CONTACTS_PATH) as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            data = {}
+    data = _load_saved()
     data[alias] = name_or_handle
     if alias in ("mum", "mom", "mother"):
         for extra in ("mum", "mom", "mother"):
             data[extra] = name_or_handle
-    with open(CONTACTS_PATH, "w") as f:
+    os.makedirs(os.path.dirname(CONTACTS_PATH), exist_ok=True)
+    with open(CONTACTS_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return f"Saved {alias} as {name_or_handle}."
 

@@ -63,7 +63,12 @@ class UI:
         threading.Thread(target=self._launch, daemon=True).start()
 
     def _launch(self):
-        if not os.path.isfile(_BIN) or _sources_newer_than(_BIN):
+        bundled = bool(os.environ.get("JARVIS_LAUNCHER_PID"))
+        if bundled and not os.path.isfile(_BIN):
+            print("Bundled Jarvis interface is missing. Reinstall Jarvis.")
+            self.enabled = False
+            return
+        if not bundled and (not os.path.isfile(_BIN) or _sources_newer_than(_BIN)):
             print("Building overlay (first run, ~30s)...")
             try:
                 r = subprocess.run(["bash", _BUILD], capture_output=True, text=True, timeout=600)

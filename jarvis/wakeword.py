@@ -1,3 +1,5 @@
+import os
+
 from . import config
 
 
@@ -10,6 +12,8 @@ class WakeWordDetector:
         try:
             self.model = Model(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
         except Exception:
+            if os.environ.get("JARVIS_LAUNCHER_PID"):
+                raise
             openwakeword.utils.download_models()
             self.model = Model(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
 
