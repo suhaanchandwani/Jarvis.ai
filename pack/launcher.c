@@ -81,20 +81,6 @@ static void rewrite_tts_home(const char *root) {
     rename(tmp, cfg);
 }
 
-static int trusted(int prompt) {
-    if (!prompt) {
-        return AXIsProcessTrusted();
-    }
-    const void *key = kAXTrustedCheckOptionPrompt;
-    const void *val = kCFBooleanTrue;
-    CFDictionaryRef opts = CFDictionaryCreate(
-        NULL, &key, &val, 1,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    int ok = AXIsProcessTrustedWithOptions(opts);
-    CFRelease(opts);
-    return ok;
-}
-
 static int post_key(pid_t pid, CGKeyCode code, int cmd) {
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     CGEventRef down = CGEventCreateKeyboardEvent(src, code, true);
@@ -130,12 +116,11 @@ static void handle_key(int fd) {
     if (nl) {
         *nl = 0;
     }
-    int prompt = strcmp(buf, "prompt") == 0;
-    if (!trusted(prompt)) {
+    if (!AXIsProcessTrusted()) {
         write(fd, "denied\n", 7);
         return;
     }
-    if (strcmp(buf, "ping") == 0 || prompt) {
+    if (strcmp(buf, "ping") == 0) {
         write(fd, "ok\n", 3);
         return;
     }
@@ -169,7 +154,7 @@ static void serve_keys(const char *path) {
     }
     chmod(path, 0600);
     listen(fd, 8);
-    int ok = trusted(0);
+    int ok = AXIsProcessTrusted();
     fprintf(stdout, "Keys: %s\n", ok ? "ready" : "Accessibility still off for Jarvis");
     fflush(stdout);
     while (getppid() != 1) {

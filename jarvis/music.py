@@ -992,6 +992,24 @@ end run
 '''
 
 
+_PLAY_EXACT_PLAYLIST_TRACK = _FIND_LIST + r'''
+on run argv
+    set wantedList to item 1 of argv
+    set trackIndex to (item 2 of argv) as integer
+    tell application "Music"
+        set targetPlaylist to my findList(wantedList)
+        if targetPlaylist is missing value then return "NO_MATCH"
+        if trackIndex < 1 or trackIndex > (count of tracks of targetPlaylist) then return "NO_MATCH"
+        set chosen to track trackIndex of targetPlaylist
+        if (name of chosen as string) is not (item 3 of argv) then return "NO_MATCH"
+        if (artist of chosen as string) is not (item 4 of argv) then return "NO_MATCH"
+        play chosen
+        return "STARTED"
+    end tell
+end run
+'''
+
+
 def _start_playlist_row(plist: str, idx: int, name: str, art: str, suffix: str) -> str:
     # Resume a verified paused track in place. Background Return can be ignored,
     # and restarting the row can discard changes the user made to Up Next.
@@ -1011,7 +1029,11 @@ def _start_playlist_row(plist: str, idx: int, name: str, art: str, suffix: str) 
                 return "I couldn't identify the Music player."
             keys.tap(36, pid=int(pid[0]))
         except RuntimeError:
-            ok = False
+            # Music accepts direct AppleScript playback when macOS denies
+            # targeted keys. This may replace Up Next, so keep the normal
+            # playlist route whenever keyboard control is available.
+            ok = osascript(_PLAY_EXACT_PLAYLIST_TRACK, args=[plist, str(idx), name, art],
+                           timeout=8) == (True, "STARTED")
     else:
         ok = False
     if not ok:

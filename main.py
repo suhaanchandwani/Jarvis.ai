@@ -333,8 +333,6 @@ class Jarvis:
                 reply = "I'm here." if source == "voice" else "I didn't catch that. Go ahead."
             else:
                 if followup and intent.ends_conversation(text):
-                    if text.casefold().strip(" .!?") in {"thanks", "thank you"}:
-                        self.deliver("Anytime.", source)
                     break
                 self.ui.emit(type="user", text=text)
                 reply = self.think(text, transcribed=True)

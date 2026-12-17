@@ -392,6 +392,21 @@ class MusicVerificationTests(unittest.TestCase):
         self.assertEqual(script.call_args_list[1].args[0], music._PLAY_ROW)
         verify.assert_not_called()
 
+    def test_named_playlist_song_can_start_when_accessibility_denies_return(self):
+        playing = "Playing MILLION DOLLAR BABY by Tommy Richman, from your favourite songs."
+        with patch.object(music, "osascript",
+                          side_effect=[(True, "NO_MATCH"), (True, "REVEALED"), (True, "STARTED")]) as script, \
+             patch.object(music, "mac_run", return_value=Mock(stdout="42")), \
+             patch("jarvis.keys.tap", side_effect=RuntimeError), \
+             patch.object(music.threading, "Thread"), \
+             patch.object(music, "_confirm_playing", return_value=playing) as verify:
+            self.assertEqual(music._start_playlist_row("Favourite Songs", 5, "MILLION DOLLAR BABY",
+                                                       "Tommy Richman", "from your favourite songs"), playing)
+        self.assertEqual(script.call_args.args, (music._PLAY_EXACT_PLAYLIST_TRACK,))
+        self.assertEqual(script.call_args.kwargs["args"], ["Favourite Songs", "5", "MILLION DOLLAR BABY", "Tommy Richman"])
+        verify.assert_called_once_with("MILLION DOLLAR BABY", "Tommy Richman", "from your favourite songs",
+                                       stop_on_miss=False)
+
     def test_favourites_verifies_native_playlist_play_before_using_return(self):
         with patch.object(music, "_favourite_names", return_value=["Favourite Songs"]), \
              patch.object(music, "osascript", side_effect=[(True, "Top Song\tArtist"), (True, "Playing Top Song by Artist.")]) as script, \

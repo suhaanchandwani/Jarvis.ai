@@ -3,17 +3,14 @@ import os
 import socket
 import threading
 import time
-from ctypes import c_bool, c_void_p, cdll
+from ctypes import c_bool, cdll
 
-_cf = cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 try:
     _hi = cdll.LoadLibrary(
         "/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices"
     )
 except OSError:
     _hi = None
-
-_cf.CFRelease.argtypes = [c_void_p]
 
 
 def _ask_jarvis(cmd: str, timeout: float = 2.0):
@@ -191,46 +188,6 @@ def ax_trusted() -> bool:
         return bool(_hi.AXIsProcessTrusted())
     except Exception:
         return False
-
-
-def prompt_ax() -> bool:
-    """Ask macOS to show the Accessibility prompt if we do not have it yet."""
-    ans = _ask_jarvis("prompt")
-    if ans is not None:
-        if ans == "ok":
-            return True
-        try:
-            import subprocess
-            subprocess.run(
-                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
-                check=False,
-            )
-        except Exception:
-            pass
-        return False
-    if ax_trusted():
-        return True
-    if _hi is None:
-        return False
-    try:
-        _hi.AXIsProcessTrustedWithOptions.restype = c_bool
-        _hi.AXIsProcessTrustedWithOptions.argtypes = [c_void_p]
-        try:
-            key = c_void_p.in_dll(_hi, "kAXTrustedCheckOptionPrompt")
-        except ValueError:
-            _cf.CFStringCreateWithCString.restype = c_void_p
-            key = _cf.CFStringCreateWithCString(None, b"AXTrustedCheckOptionPrompt", 0x08000100)
-        true = c_void_p.in_dll(_cf, "kCFBooleanTrue")
-        keys_arr = (c_void_p * 1)(key)
-        vals_arr = (c_void_p * 1)(true)
-        _cf.CFDictionaryCreate.restype = c_void_p
-        opts = _cf.CFDictionaryCreate(None, keys_arr, vals_arr, 1, None, None)
-        _hi.AXIsProcessTrustedWithOptions(opts)
-        if opts:
-            _cf.CFRelease(opts)
-    except Exception:
-        pass
-    return ax_trusted()
 
 
 def tap(code: int, cmd: bool = False, pause: float = 0.03, *, pid: int):

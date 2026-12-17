@@ -165,3 +165,17 @@ class MicrophoneSelectionTests(unittest.TestCase):
         jarvis.ui.emit.assert_any_call(
             type="reply", text="I couldn't transcribe that. Try again.", final=True,
         )
+
+    def test_followup_thanks_keeps_the_original_result_visible(self):
+        app = self.load_app()
+        jarvis = app.Jarvis.__new__(app.Jarvis)
+        jarvis.abort = threading.Event()
+        jarvis.ui, jarvis.mic = Mock(), Mock()
+        jarvis.mic.record_utterance.return_value = app.np.zeros(1280)
+        jarvis.think = Mock(return_value="Playing MILLION DOLLAR BABY by Tommy Richman.")
+        jarvis.deliver = Mock(return_value=True)
+        with patch.object(app, "_call", side_effect=["Play Million Dollar Baby.", "Thank you."]), \
+             patch("builtins.print"):
+            jarvis.from_audio(app.np.zeros(1280), "voice")
+        jarvis.deliver.assert_called_once_with("Playing MILLION DOLLAR BABY by Tommy Richman.", "voice")
+        jarvis.ui.emit.assert_any_call(type="done", source="voice")
